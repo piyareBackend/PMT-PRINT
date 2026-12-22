@@ -7,6 +7,17 @@ from pydantic import BaseModel, Field
 import time, json, sqlite3, os, zipfile, shutil, tempfile, csv, io
 from fastapi.responses import Response
 
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if request.url.path.startswith("/api/v1/") or request.url.path in {"/", "/owner", "/staff"}:
+        response.headers["Cache-Control"] = "no-store, private"
+    return response
+
 WEB=Path(__file__).parent/'web'
 ROOT=Path(os.environ.get('PMT_DATA','./private-data')).resolve()
 with db() as c:

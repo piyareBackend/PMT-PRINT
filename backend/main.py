@@ -9,7 +9,11 @@ ROOT = Path(os.environ.get("PMT_DATA", "./private-data")).resolve()
 ROOT.mkdir(parents=True, exist_ok=True)
 FILES = ROOT / "uploads"
 FILES.mkdir(exist_ok=True)
-app = FastAPI(title="Shop PMT API", version="1.0")
+PRODUCTION = os.environ.get("PMT_ENV", "development").lower() == "production"
+app = FastAPI(title="PMT-PRINT API", version="1.1",
+              docs_url=None if PRODUCTION else "/docs",
+              redoc_url=None if PRODUCTION else "/redoc",
+              openapi_url=None if PRODUCTION else "/openapi.json")
 P = "/api/v1"
 def uid(): return uuid.uuid4().hex
 def digest(s): return hashlib.sha256(s.encode()).hexdigest()
@@ -48,11 +52,16 @@ def settings(c): return json.loads(c.execute("SELECT value FROM settings WHERE k
 def bearer(authorization):
     if not authorization or not authorization.startswith("Bearer "): raise HTTPException(401,"Authentication required")
     return digest(authorization[7:])
+CUSTOMER_SESSION_TTL = 30 * 24 * 60 * 60
+
 def customer(authorization: str = Header(None)):
     token=bearer(authorization)
-    with db() as c: r=c.execute("SELECT id FROM sessions WHERE token=?",(token,)).fetchone()
-    if not r: raise HTTPException(401,"Invalid session")
-    return r[0]
+    with db() as c:
+        r=c.execute("SELECT id,created FROM sessions WHERE token=?",(token,)).fetchone()
+    if not r: raise HTTPException(401,"Invalid customer session")
+    if time.time() - r["created"] > CUSTOMER_SESSION_TTL:
+        raise HTTPException(401,"Customer session expired. Start a new customer session.")
+    return r["id"]
 def owner(authorization: str = Header(None)):
     token=bearer(authorization)
     with db() as c: r=c.execute("SELECT 1 FROM owner_tokens WHERE token=? AND expires>?",(token,time.time())).fetchone()
@@ -66,7 +75,7 @@ def view(row):
 def session():
     token=secrets.token_urlsafe(32)
     with db() as c: c.execute("INSERT INTO sessions VALUES(?,?,?)",(uid(),digest(token),time.time()))
-    return {"token":token}
+    return {"token":token,"expires_in":CUSTOMER_SESSION_TTL}
 class Login(BaseModel):
     password: str
 @app.post(P+"/owner/login")

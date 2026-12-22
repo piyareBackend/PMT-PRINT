@@ -24,7 +24,7 @@
 - Text page counts remain customer estimates until converted; per-file mixed-document editing is incomplete.
 - No external payment gateway or automatic bank reconciliation. Refund records assume the owner has already returned the funds.
 - Daily/weekly/monthly financial analytics, detailed tax/profit reporting, full printer configuration, notifications, receipt designer, encrypted/scheduled backup and full restore UI remain unfinished.
-- Security hardening still required: owner login rate limiting, customer-session expiry/revocation, general rate limiting, reverse-proxy/CSRF policy, headers and independent security review.
+- Security hardening still required: owner login rate limiting, customer-session revocation, general API rate limiting, reverse-proxy/CSRF policy and independent security review. Customer sessions now expire after 30 days; security and no-store headers are applied by the API middleware.
 - No actual shop printer, paper, jam, colour/duplex, long outage or Windows background-service acceptance tests performed.
 - No production deployment or assigned public URLs.
 

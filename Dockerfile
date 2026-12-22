@@ -1,5 +1,5 @@
 FROM python:3.11-slim
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PMT_DATA=/data PMT_HOST=0.0.0.0 PMT_PORT=8000 HOME=/tmp
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PMT_DATA=/data PMT_HOST=0.0.0.0 PMT_PORT=8000 PMT_ENV=production HOME=/tmp
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libreoffice-writer libreoffice-calc libreoffice-impress fonts-liberation fonts-dejavu-core \

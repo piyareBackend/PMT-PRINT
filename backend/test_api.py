@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+import time
 from pathlib import Path
 
 class WorkflowTest(unittest.TestCase):
@@ -60,5 +61,18 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(quote.status_code,200)
         self.assertEqual(quote.json()["pages"],1)
         self.assertEqual(quote.json()["total"],2)
+
+
+    def test_customer_session_expiry_and_security_headers(self):
+        c=self.client
+        token=c.post("/api/v1/customer/session").json()["token"]
+        headers={"Authorization":"Bearer "+token}
+        self.assertEqual(c.get("/").headers.get("x-frame-options"),"SAMEORIGIN")
+        self.assertEqual(c.get("/api/v1/uploads",headers=headers).headers.get("cache-control"),"no-store, private")
+        from main import db, digest, CUSTOMER_SESSION_TTL
+        with db() as conn:
+            conn.execute("UPDATE sessions SET created=? WHERE token=?",
+                         (time.time()-CUSTOMER_SESSION_TTL-1,digest(token)))
+        self.assertEqual(c.get("/api/v1/uploads",headers=headers).status_code,401)
 
 if __name__=="__main__": unittest.main()
