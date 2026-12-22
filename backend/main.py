@@ -36,6 +36,7 @@ def migrate():
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id), status TEXT NOT NULL, created REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id), status TEXT NOT NULL, created REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS payments(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),method TEXT NOT NULL,amount_paise INTEGER NOT NULL,status TEXT NOT NULL,reference TEXT NOT NULL,created REAL NOT NULL);
         INSERT OR IGNORE INTO migrations VALUES(1);
         """)
         c.execute("INSERT OR IGNORE INTO settings VALUES('config',?)",(json.dumps({"shop":"Shop PMT","bw":2,"color":10,"open":True,"retention_hours":24,"max_bytes":20971520}),))
@@ -116,6 +117,8 @@ def delete_file(fid:str,sid=Depends(customer)):
     with db() as c:
         r=c.execute("SELECT path FROM files WHERE id=? AND session=?",(fid,sid)).fetchone()
         if not r: raise HTTPException(404)
+        for o in c.execute("SELECT config FROM orders WHERE session=?",(sid,)):
+            if fid in json.loads(o[0]).get("file_ids",[]): raise HTTPException(409,"File belongs to an order")
         c.execute("DELETE FROM files WHERE id=?",(fid,))
     Path(r[0]).unlink(missing_ok=True)
     return {"deleted":True}
@@ -124,10 +127,11 @@ class Order(BaseModel):
     pages: int=Field(ge=1,le=10000)
     copies: int=Field(default=1,ge=1,le=1000)
     color: bool=False
+    duplex: bool=False
     payment: str=Field(default="Cash",pattern="^(Cash|UPI|Udhar|Split)$")
 def quote(c,b):
-    s=settings(c); rate=s["color"] if b.color else s["bw"]
-    return {"rate":rate,"pages":b.pages,"copies":b.copies,"total":round(rate*b.pages*b.copies,2)}
+    from checkout import calculate
+    return calculate(c,b)
 @app.post(P+"/checkout/quote")
 def price(body:Order,sid=Depends(customer)):
     with db() as c: return quote(c,body)
@@ -162,6 +166,12 @@ def transition(oid:str,body:Transition):
         r=c.execute("SELECT * FROM orders WHERE id=?",(oid,)).fetchone()
         if not r: raise HTTPException(404)
         if body.status not in allowed.get(r["status"],set()): raise HTTPException(409,"Invalid transition")
+        if body.status=="Queued":
+            # Only owner-recorded, verified receipts or approved credit cover an order.
+            total=round(json.loads(r["price"])["total"]*100)
+            covered=c.execute("SELECT COALESCE(SUM(amount_paise),0) FROM payments WHERE order_id=? AND status='verified'",(oid,)).fetchone()[0]
+            if covered<total:
+                raise HTTPException(409,"Record verified payment or approved credit before queuing")
         c.execute("UPDATE orders SET status=? WHERE id=?",(body.status,oid))
         c.execute("INSERT INTO history(order_id,status,created) VALUES(?,?,?)",(oid,body.status,time.time()))
         if body.status=="Queued": c.execute("INSERT INTO jobs VALUES(?,?,?,?)",(uid(),oid,"Queued",time.time()))
