@@ -36,4 +36,29 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(c.post("/api/v1/owner/orders/"+oid+"/status",headers=owner,json={"status":"Queued"}).status_code,409)
         self.assertEqual(c.post("/api/v1/owner/payments",headers=owner,json={"order_id":oid,"method":"Cash","amount_paise":1200}).status_code,200)
         self.assertEqual(c.post("/api/v1/owner/orders/"+oid+"/status",headers=owner,json={"status":"Queued"}).status_code,200)
+
+    def test_document_magic_and_verified_page_count(self):
+        import io
+        from pypdf import PdfWriter
+        headers={"Authorization":"Bearer "+self.client.post("/api/v1/customer/session").json()["token"]}
+        bad=self.client.post("/api/v1/uploads",headers=headers,
+            files={"file":("fake.png",b"not-a-real-png")})
+        self.assertEqual(bad.status_code,422)
+        writer=PdfWriter()
+        writer.add_blank_page(width=595,height=842)
+        data=io.BytesIO()
+        writer.write(data)
+        uploaded=self.client.post("/api/v1/uploads",headers=headers,
+            files={"file":("verified.pdf",data.getvalue())})
+        self.assertEqual(uploaded.status_code,200)
+        fid=uploaded.json()["id"]
+        listing=self.client.get("/api/v1/uploads",headers=headers).json()
+        item=next(x for x in listing if x["id"]==fid)
+        self.assertEqual(item["page_count"],1)
+        quote=self.client.post("/api/v1/checkout/quote",headers=headers,
+            json={"file_ids":[fid],"pages":99,"copies":1})
+        self.assertEqual(quote.status_code,200)
+        self.assertEqual(quote.json()["pages"],1)
+        self.assertEqual(quote.json()["total"],2)
+
 if __name__=="__main__": unittest.main()

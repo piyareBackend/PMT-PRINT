@@ -1,5 +1,7 @@
 private-data/
 *.sqlite3*
 .env
+*.log
 __pycache__/
 .venv/
+*.py[cod]

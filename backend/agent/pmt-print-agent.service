@@ -1,0 +1,19 @@
+[Unit]
+Description=PMT-PRINT Local Print Agent
+After=network-online.target cups.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pmtprint
+WorkingDirectory=/opt/pmt-print-agent
+ExecStart=/usr/bin/python3 /opt/pmt-print-agent/pmt_print_agent.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/home/pmtprint/.pmt-print
+
+[Install]
+WantedBy=multi-user.target
