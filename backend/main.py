@@ -165,6 +165,12 @@ def transition(oid:str,body:Transition):
         r=c.execute("SELECT * FROM orders WHERE id=?",(oid,)).fetchone()
         if not r: raise HTTPException(404)
         if body.status not in allowed.get(r["status"],set()): raise HTTPException(409,"Invalid transition")
+        if body.status=="Queued":
+            # Only owner-recorded, verified receipts or approved credit cover an order.
+            total=round(json.loads(r["price"])["total"]*100)
+            covered=c.execute("SELECT COALESCE(SUM(amount_paise),0) FROM payments WHERE order_id=? AND status='verified'",(oid,)).fetchone()[0]
+            if covered<total:
+                raise HTTPException(409,"Record verified payment or approved credit before queuing")
         c.execute("UPDATE orders SET status=? WHERE id=?",(body.status,oid))
         c.execute("INSERT INTO history(order_id,status,created) VALUES(?,?,?)",(oid,body.status,time.time()))
         if body.status=="Queued": c.execute("INSERT INTO jobs VALUES(?,?,?,?)",(uid(),oid,"Queued",time.time()))
