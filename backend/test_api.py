@@ -15,7 +15,7 @@ class WorkflowTest(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.client.close()
-        cls.tmp.cleanup()
+        # Keep shared imported database alive until process exit.
     def test_isolation_and_approval(self):
         c=self.client
         def session():
