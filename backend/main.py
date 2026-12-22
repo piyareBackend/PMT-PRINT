@@ -36,6 +36,7 @@ def migrate():
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id), status TEXT NOT NULL, created REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id), status TEXT NOT NULL, created REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS payments(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),method TEXT NOT NULL,amount_paise INTEGER NOT NULL,status TEXT NOT NULL,reference TEXT NOT NULL,created REAL NOT NULL);
         INSERT OR IGNORE INTO migrations VALUES(1);
         """)
         c.execute("INSERT OR IGNORE INTO settings VALUES('config',?)",(json.dumps({"shop":"Shop PMT","bw":2,"color":10,"open":True,"retention_hours":24,"max_bytes":20971520}),))
