@@ -1,24 +1,32 @@
-# Kiosk release checklist
-Run from backend/ using the existing startup instructions. Set PMT_OWNER_PASSWORD to a strong unique password and PMT_DATA to a persistent private directory outside the web root. Never publish the data directory. Keep the owner route private at the network/reverse-proxy level. Use HTTPS for remote access; do not expose the development server directly to the internet.
+# PMT-PRINT release status
 
-## Local dependencies
-Install requirements.txt. Install LibreOffice for office-document PDF conversion. Install OS printer drivers and CUPS (lp/lpstat) on Linux/macOS, or SumatraPDF on PATH on Windows for PDF dispatch. Conversion is optional and requires a host with sufficient resources. Printer discovery is not a guarantee of compatibility. Windows adapter currently accepts PDF only; images and other formats may need manual conversion. No Bluetooth/USB/Wi-Fi protocol is implemented directly: the OS driver must expose the printer as a queue.
+**Development / pilot foundation only. Not approved for public live customer traffic.**
 
-## Backup and restore
-Stop all kiosk processes before backing up or restoring. From backend/:
-```
-python restore.py backup /safe/location/pmt-backup.zip
-python restore.py restore /safe/location/pmt-backup.zip --confirm
-```
-Restore keeps the previous data directory as .previous. Keep archives private: they contain customer documents. The dashboard snapshot is database-only, not a complete backup. Test restore on a separate machine before relying on it.
+## Implemented
+- Separate customer, owner and staff entry pages.
+- Customer bearer sessions, private uploads, resumable chunks, previews, order tracking and receipt.
+- PDF/image/Office/TXT content inspection; PDF page counts via pypdf; Office/TXT conversion via LibreOffice.
+- Server-side price snapshots with colour/B&W and paper rates, N-up, duplex, bulk discount, coupons, special-paper, service-fee and minimum-charge configuration.
+- UPI intent/QR using owner VPA; no automatic success on scan.
+- Manual owner/staff payment confirmation, idempotent payments/refunds, refund-aware payment balances and credit ledger.
+- Owner-managed staff accounts with hashed passwords, expiring staff tokens, endpoint permissions and audit events.
+- One-time owner-issued agent pairing, private authenticated job downloads, one-time job claims, persistent agent duplicate guard and job state history.
+- Windows Print Spooler and Linux CUPS agent adapters; uncertain jobs are not automatically retried; explicit reprint requires operator confirmation.
+- Staff physical-completion confirmation, staff receipts, owner QR, expense entry, basic reports and CSV export.
+- File retention, database snapshot, standalone backup/restore tools, health endpoint, Docker/Compose example and deployment guides.
 
-## Checkout
-Set rates and UPI ID in Owner > Rates. QR is generated locally. Payment is manual: verify receipt in your banking app before recording it. Never treat QR display as payment confirmation. Udhar and split payments require owner recording. Pricing currently supports per-page B&W/color, copies, minimum charge and duplex discount; verify actual page counts manually.
+## Known gaps
+- No PostgreSQL, SQLAlchemy, Alembic, cloud object storage, cloud worker, or cloud-to-local synchronization/conflict resolution.
+- One active print agent. Full printer capability discovery, multi-agent routing, owner printer routing and per-order/customer printer choice are incomplete.
+- Windows reports spooler submission only; staff must inspect paper and confirm completion. CUPS status does not guarantee paper quality.
+- CUPS page ranges and N-up are applied where supported. Windows explicitly rejects page ranges/N-up. Per-file/per-page settings, odd/even and individual page selection, scaling, margins and full layout controls are incomplete.
+- Office conversion requires LibreOffice on backend or agent. It is time/file limited but not isolated in a hardened sandbox.
+- Text page counts remain customer estimates until converted; per-file mixed-document editing is incomplete.
+- No external payment gateway or automatic bank reconciliation. Refund records assume the owner has already returned the funds.
+- Daily/weekly/monthly financial analytics, detailed tax/profit reporting, full printer configuration, notifications, receipt designer, encrypted/scheduled backup and full restore UI remain unfinished.
+- Security hardening still required: owner login rate limiting, customer-session revocation, general API rate limiting, reverse-proxy/CSRF policy and independent security review. Customer sessions now expire after 30 days; security and no-store headers are applied by the API middleware.
+- No actual shop printer, paper, jam, colour/duplex, long outage or Windows background-service acceptance tests performed.
+- No production deployment or assigned public URLs.
 
-## Acceptance required before real orders
-- Verify customer session isolation, upload interruption/resume, conversion and file retention.
-- Verify page counts, quote, UPI amount and split/credit reconciliation.
-- Test each installed printer/driver and connection with one-page B&W, color, duplex and multiple copies; confirm actual output and paper size.
-- Confirm queue submission is not physical completion. Inspect failed/partial jobs before retrying to avoid duplicate prints.
-- Test backup and restore on a separate host.
-- Run tests and deploy only after operator review. Hardware testing and production deployment have not been performed by this change.
+## Acceptance required
+Install on the shop PC with persistent storage; configure TLS and firewall; test owner/staff permissions and file isolation; verify UPI with the bank app; run physical B&W/colour/duplex/paper/multi-copy jobs; interrupt power/network during upload/printing; restore a full backup on a separate host; review retention and customer notice. CI simulation is not physical printer certification.

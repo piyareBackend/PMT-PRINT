@@ -1,13 +1,19 @@
-# Local API foundation — development only
-Python 3.11+. From backend/, create a virtual environment, install requirements.txt, set PMT_OWNER_PASSWORD to a unique password in the process environment, then run:
-```
-python -m uvicorn main:app --host 127.0.0.1 --port 8000
-```
-Open http://127.0.0.1:8000/docs for OpenAPI. PMT_DATA selects the private data directory (default ./private-data). Keep it outside static hosting roots. Never commit data or passwords.
+# PMT-PRINT FastAPI service
 
-Customer session creation returns a bearer token; use it for uploads, quotes and orders. Owner login returns a separate one-hour bearer token for owner routes. Prices are calculated server-side and stored as snapshots. Owner approval and queue transitions are recorded, but queue entries do NOT print.
+Python 3.11+. Install dependencies with requirements-dev.txt, set PMT_OWNER_PASSWORD to a strong unique value and PMT_DATA to a persistent private directory outside the web root.
 
-## Incomplete — do not use for real customer data or payments
-The existing static prototype is not connected to this API. It still has demo role switching and must not be used as a private dashboard. Remaining: production authentication and deployment review, session expiry, rate limits, upload content validation, resumable uploads, previews and verified page counts, automatic retention, printer adapters, payment verification and ledger, invoices, reporting, backups, live updates, responsive connected UI and full tests. Page counts currently come from the client; verify manually. File extensions alone do not establish file type. No automatic printing or document conversion is implemented.
+    python -m venv .venv
+    # Windows: .venv/Scripts/activate
+    # Linux: source .venv/bin/activate
+    python -m pip install -r requirements-dev.txt
+    python -m uvicorn service:app --host 127.0.0.1 --port 8000
 
-Localhost is the device itself. A phone needs a reachable shop PC LAN address, appropriate network configuration and a reviewed deployment. Cloudflare Pages cannot automatically access a private PC. Do not expose this development server to the public internet. Physical printer testing and owner configuration remain necessary.
+Pages: / customer portal, /owner owner login, /staff permission-controlled staff login, /docs development OpenAPI, /healthz database-backed health.
+
+Customer bearer sessions are created automatically. Owner and staff use separate authentication and server-side permission checks.
+
+SQLite is the active persistence backend. Keep database and private files under PMT_DATA outside static directories. Schema setup uses additive CREATE TABLE IF NOT EXISTS statements. PostgreSQL, SQLAlchemy/Alembic and cloud object storage are not implemented in this release.
+
+See agent/README.md for the local print agent. Only one active shop agent is supported. It claims jobs once, downloads files privately, and submits to OS queues. Uncertain outcomes are not retried automatically. CUPS may report queue completion; Windows requires staff physical-completion confirmation.
+
+See DEPLOYMENT.md and RELEASE-STATUS.md. This is a development/pilot foundation; it has not been deployed or tested on the shop printers. Public QR requires internet. LAN mode works only while the shop PC and local network are available. There is no cloud-to-local replication.
