@@ -116,6 +116,8 @@ def delete_file(fid:str,sid=Depends(customer)):
     with db() as c:
         r=c.execute("SELECT path FROM files WHERE id=? AND session=?",(fid,sid)).fetchone()
         if not r: raise HTTPException(404)
+        for o in c.execute("SELECT config FROM orders WHERE session=?",(sid,)):
+            if fid in json.loads(o[0]).get("file_ids",[]): raise HTTPException(409,"File belongs to an order")
         c.execute("DELETE FROM files WHERE id=?",(fid,))
     Path(r[0]).unlink(missing_ok=True)
     return {"deleted":True}
