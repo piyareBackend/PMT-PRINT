@@ -77,7 +77,8 @@ class Agent:
         try:
             printable=[]
             for f in job["files"]:
-                ext=Path(f["name"]).suffix.lower()
+                download_name=f.get("print_name",f["name"])
+                ext=Path(download_name).suffix.lower()
                 target=work/(f["id"]+ext)
                 with self.request("GET",f"/agent/jobs/{jid}/files/{f['id']}") as resp,target.open("wb") as out:
                     for chunk in resp.iter_content(1024*1024):

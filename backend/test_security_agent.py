@@ -1,4 +1,5 @@
 import os, tempfile, unittest
+from pathlib import Path
 
 class StaffAgentWorkflowTest(unittest.TestCase):
     @classmethod
@@ -61,6 +62,13 @@ class StaffAgentWorkflowTest(unittest.TestCase):
         self.assertEqual(queued.status_code,200)
         self.assertEqual(c.post("/api/v1/staff/orders/"+oid+"/queue",headers=staff,json={}).status_code,409)
 
+        # Converted Office/TXT files are delivered to the agent with their printable PDF name.
+        from main import ROOT, db
+        converted=ROOT/"agent-converted.pdf"
+        converted.write_bytes(b"%PDF-1.4 simulated converted output")
+        with db() as conn:
+            conn.execute("INSERT OR REPLACE INTO previews VALUES(?,?)",(f.json()["id"],str(converted)))
+
         pairing=c.post("/api/v1/owner/agents/pairing",headers=owner)
         self.assertEqual(pairing.status_code,200)
         agent=c.post("/api/v1/agent/register",headers={
@@ -78,9 +86,10 @@ class StaffAgentWorkflowTest(unittest.TestCase):
             job=c.get("/api/v1/agent/jobs/next",headers=ah).json()["job"]
         self.assertIsNotNone(job)
         self.assertEqual(job["order_id"],oid)
+        self.assertEqual(job["files"][0]["print_name"],"agent-converted.pdf")
         file=c.get("/api/v1/agent/jobs/"+job["id"]+"/files/"+f.json()["id"],headers=ah)
         self.assertEqual(file.status_code,200)
-        self.assertEqual(file.content,b"print agent test")
+        self.assertEqual(file.content,b"%PDF-1.4 simulated converted output")
         submitted=c.post("/api/v1/agent/jobs/"+job["id"]+"/status",headers=ah,
             json={"state":"submitted","spooler_id":"test-queue-17","detail":"simulated spooler"})
         self.assertEqual(submitted.status_code,200)

@@ -123,12 +123,16 @@ def next_job(agent=Depends(agent_user)):
         config = json.loads(order["config"])
         files = []
         for fid in config.get("file_ids", []):
-            f = c.execute("SELECT id,name,size FROM files WHERE id=? AND session=?",
-                          (fid, order["session"])).fetchone()
+            f = c.execute("""SELECT f.id,f.name,f.size,p.path AS converted
+                FROM files f LEFT JOIN previews p ON p.file_id=f.id
+                WHERE f.id=? AND f.session=?""", (fid, order["session"])).fetchone()
             if not f:
                 c.execute("UPDATE jobs SET status='Needs review' WHERE id=?", (row["id"],))
                 return {"job": None}
-            files.append(dict(f))
+            item = dict(f)
+            item["print_name"] = Path(f["converted"]).name if f["converted"] else f["name"]
+            item.pop("converted", None)
+            files.append(item)
         now = time.time()
         c.execute("INSERT INTO agent_jobs VALUES(?,?,?,?,?,?)",
                   (row["id"], agent["id"], "Claimed", "", "", now))
