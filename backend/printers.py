@@ -40,13 +40,23 @@ def dispatch(jid:str,b:Dispatch):
             f=c.execute('SELECT path,name FROM files WHERE id=? AND session=?',(fid,o['session'])).fetchone()
             if not f or not Path(f['path']).is_file(): raise HTTPException(409,'Missing file')
             # Only PDF and text via CUPS; other formats need local conversion.
-            if os.name=='nt' or Path(f['name']).suffix.lower() not in {'.pdf','.txt'}:
-                raise HTTPException(409,'Local conversion or manual printing required')
-            paths.append(f['path'])
+            converted=c.execute('SELECT path FROM previews WHERE file_id=?',(fid,)).fetchone()
+            path=converted[0] if converted else f['path']
+            if not converted and Path(f['name']).suffix.lower() not in {'.pdf','.txt'}:
+                raise HTTPException(409,'Convert document to PDF first')
+            if os.name=='nt' and (not shutil.which('SumatraPDF') or not (converted or Path(f['name']).suffix.lower()=='.pdf')):
+                raise HTTPException(409,'Windows PDF printing requires SumatraPDF on PATH')
+            paths.append(path)
         c.execute("UPDATE jobs SET status='Dispatching' WHERE id=?",(jid,))
     try:
         for path in paths:
-            subprocess.run(['lp','-d',b.printer,'-n',str(config['copies']),'-o','ColorModel='+('RGB' if config['color'] else 'Gray'),path],check=True,capture_output=True,timeout=30)
+            if os.name=='nt':
+                opts='fit, '+str(config['copies'])+'x'+(',duplexlong' if config.get('duplex') else ',simplex')+(',color' if config['color'] else ',monochrome')
+                subprocess.run(['SumatraPDF','-print-to',b.printer,'-print-settings',opts,'-silent',path],check=True,capture_output=True,timeout=60)
+            else:
+                cmd=['lp','-d',b.printer,'-n',str(config['copies']),'-o','ColorModel='+('RGB' if config['color'] else 'Gray')]
+                if config.get('duplex'): cmd+=['-o','sides=two-sided-long-edge']
+                subprocess.run(cmd+[path],check=True,capture_output=True,timeout=30)
         status='Submitted'
     except (OSError,subprocess.SubprocessError):
         status='Needs review'
