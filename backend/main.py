@@ -126,10 +126,11 @@ class Order(BaseModel):
     pages: int=Field(ge=1,le=10000)
     copies: int=Field(default=1,ge=1,le=1000)
     color: bool=False
+    duplex: bool=False
     payment: str=Field(default="Cash",pattern="^(Cash|UPI|Udhar|Split)$")
 def quote(c,b):
-    s=settings(c); rate=s["color"] if b.color else s["bw"]
-    return {"rate":rate,"pages":b.pages,"copies":b.copies,"total":round(rate*b.pages*b.copies,2)}
+    from checkout import calculate
+    return calculate(c,b)
 @app.post(P+"/checkout/quote")
 def price(body:Order,sid=Depends(customer)):
     with db() as c: return quote(c,body)
