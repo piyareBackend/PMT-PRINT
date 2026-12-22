@@ -206,10 +206,13 @@ def staff_payment(body: PaymentInput, user=Depends(require("payments.confirm")))
         order = c.execute("SELECT price FROM orders WHERE id=?", (body.order_id,)).fetchone()
         if not order:
             raise HTTPException(404, "Order not found")
-        total = round(json.loads(order["price"])["total"] * 100)
+        price = json.loads(order["price"])
+        total = int(price.get("total_paise", round(price["total"] * 100)))
         paid = c.execute("SELECT COALESCE(SUM(amount_paise),0) FROM payments WHERE order_id=? AND status='verified'",
                          (body.order_id,)).fetchone()[0]
-        if paid + body.amount_paise > total:
+        refunded = c.execute("SELECT COALESCE(SUM(amount_paise),0) FROM refunds WHERE order_id=? AND status='recorded'",
+                             (body.order_id,)).fetchone()[0]
+        if paid - refunded + body.amount_paise > total:
             raise HTTPException(409, "Payment exceeds remaining balance")
         pid = uid()
         c.execute("INSERT INTO payments VALUES(?,?,?,?,?,?,?)",
@@ -227,10 +230,13 @@ def staff_queue(oid: str, user=Depends(require("orders.queue"))):
             raise HTTPException(404, "Order not found")
         if order["status"] != "Approved":
             raise HTTPException(409, "Owner approval is required before queueing this order")
-        total = round(json.loads(order["price"])["total"] * 100)
+        price = json.loads(order["price"])
+        total = int(price.get("total_paise", round(price["total"] * 100)))
         paid = c.execute("SELECT COALESCE(SUM(amount_paise),0) FROM payments WHERE order_id=? AND status='verified'",
                          (oid,)).fetchone()[0]
-        if paid < total:
+        refunded = c.execute("SELECT COALESCE(SUM(amount_paise),0) FROM refunds WHERE order_id=? AND status='recorded'",
+                             (oid,)).fetchone()[0]
+        if paid - refunded < total:
             raise HTTPException(409, "Record verified payment or authorized credit before printing")
         existing = c.execute("SELECT id FROM jobs WHERE order_id=? AND status NOT IN ('Cancelled','Failed')", (oid,)).fetchone()
         if existing:
