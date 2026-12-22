@@ -39,3 +39,12 @@ def upi(oid:str,sid=Depends(customer)):
         amount=total-paid
         if amount<=0: raise HTTPException(409,'No balance')
     return {'uri':'upi://pay?'+urlencode({'pa':r.upi_id,'pn':r.payee,'am':f'{amount/100:.2f}','cu':'INR','tn':oid}),'amount_paise':amount,'verification':'Manual owner confirmation required'}
+
+@app.get(P+'/orders/{oid}/upi-qr')
+def qr(oid:str,sid=Depends(customer)):
+    from fastapi.responses import Response
+    import qrcode, io
+    data=upi(oid,sid)
+    img=qrcode.make(data['uri'])
+    out=io.BytesIO(); img.save(out,format='PNG')
+    return Response(out.getvalue(),media_type='image/png',headers={'Cache-Control':'no-store'})
