@@ -138,6 +138,9 @@ class Agent:
                 try:self.report(jid,"failed","",str(exc))
                 except requests.RequestException:LOG.exception("Could not report failed job")
                 LOG.exception("Job %s failed before any print request was submitted",jid)
+        finally:
+            # Keep customer documents only for the duration of this dispatch attempt.
+            shutil.rmtree(work,ignore_errors=True)
 
     def uncertain(self,jid,detail):
         with self.database() as c:c.execute("UPDATE local_jobs SET state='Unknown',detail=? WHERE job_id=?",(detail[:400],jid))

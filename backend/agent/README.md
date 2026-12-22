@@ -47,7 +47,7 @@ Create a task triggered at shop-PC startup or user logon. Run python.exe with th
 
 ## Safety and limitations
 
-- A persistent SQLite ledger records every received job ID. The same job ID is never dispatched twice by this agent.
+- Downloaded customer files are stored in a per-job temporary directory and removed after every dispatch attempt; only the local SQLite job-state ledger and diagnostic log remain. A persistent SQLite ledger records every received job ID. The same job ID is never dispatched twice by this agent.
 - Timeouts, partial submissions and ambiguous network failures become Unknown and are not automatically retried.
 - Linux CUPS completed-job history can confirm a job while that history is retained.
 - Windows currently reports spooler submission only. Staff must physically verify output before marking an order complete.
