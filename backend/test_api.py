@@ -9,7 +9,7 @@ class WorkflowTest(unittest.TestCase):
         cls.tmp=tempfile.TemporaryDirectory()
         os.environ["PMT_DATA"]=cls.tmp.name
         os.environ["PMT_OWNER_PASSWORD"]="test-only-password"
-        from main import app
+        from service import app
         from fastapi.testclient import TestClient
         cls.client=TestClient(app)
     @classmethod
@@ -33,5 +33,7 @@ class WorkflowTest(unittest.TestCase):
         token=c.post("/api/v1/owner/login",json={"password":"test-only-password"}).json()["token"]
         owner={"Authorization":"Bearer "+token}
         self.assertEqual(c.post("/api/v1/owner/orders/"+oid+"/status",headers=owner,json={"status":"Approved"}).status_code,200)
+        self.assertEqual(c.post("/api/v1/owner/orders/"+oid+"/status",headers=owner,json={"status":"Queued"}).status_code,409)
+        self.assertEqual(c.post("/api/v1/owner/payments",headers=owner,json={"order_id":oid,"method":"Cash","amount_paise":1200}).status_code,200)
         self.assertEqual(c.post("/api/v1/owner/orders/"+oid+"/status",headers=owner,json={"status":"Queued"}).status_code,200)
 if __name__=="__main__": unittest.main()
