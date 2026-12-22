@@ -102,3 +102,5 @@ def backup():
 @app.get(P+'/owner/backups',dependencies=[Depends(owner)])
 def backups():
     with db() as c: return [dict(r) for r in c.execute('SELECT id,created FROM backups ORDER BY created DESC')]
+
+import printers
