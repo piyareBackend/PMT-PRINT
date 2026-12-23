@@ -6,7 +6,7 @@ import hashlib
 import json
 import time
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import Request, HTTPRedirectHandler, build_opener
 
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -132,8 +132,15 @@ def sync_now(force: bool = False):
     body = json.dumps({"secret":secret,"synced_at":time.strftime("%Y-%m-%d %H:%M:%S"),
                        "sheets":records}, ensure_ascii=False).encode("utf-8")
     request = Request(url, data=body, headers={"Content-Type":"application/json","User-Agent":"PMT-PRINT-Sheets-Sync/1.0"}, method="POST")
+    class PreserveAppsScriptPost(HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            target = urlparse(newurl)
+            if target.scheme != "https" or target.hostname not in {"script.google.com", "script.googleusercontent.com"}:
+                raise RuntimeError("Google Apps Script redirected to an unexpected host")
+            return Request(newurl, data=req.data, headers=dict(req.header_items()),
+                           origin_req_host=req.origin_req_host, unverifiable=True, method="POST")
     try:
-        with urlopen(request, timeout=45) as response:
+        with build_opener(PreserveAppsScriptPost).open(request, timeout=45) as response:
             result = json.loads(response.read(2_000_000).decode("utf-8"))
         if not result.get("ok"):
             raise RuntimeError(result.get("error","Google Apps Script returned an unsuccessful response"))
