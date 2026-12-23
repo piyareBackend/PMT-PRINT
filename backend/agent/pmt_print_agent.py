@@ -71,9 +71,8 @@ class Agent:
             if c.execute("SELECT 1 FROM local_jobs WHERE job_id=?",(jid,)).fetchone():
                 LOG.error("Duplicate delivery %s refused by persistent local ledger",jid)
                 return
-            c.execute("INSERT INTO local_jobs(job_id,state) VALUES(?,'Downloading')",(jid,))
-        work=self.data/"jobs"/jid
-        work.mkdir(parents=True,exist_ok=True)
+            c.execute("INSERT INTO local_jobs(job_id,state) VALUES(?,'Preparing')",(jid,))
+        work=Path(tempfile.mkdtemp(prefix="pmt-print-"))
         submitted_ids=[]
         started=False
         try:
@@ -81,18 +80,28 @@ class Agent:
             for f in job["files"]:
                 download_name=f.get("print_name",f["name"])
                 ext=Path(download_name).suffix.lower()
-                target=work/(f["id"]+ext)
-                with self.request("GET",f"/agent/jobs/{jid}/files/{f['id']}") as resp,target.open("wb") as out:
-                    for chunk in resp.iter_content(1024*1024):
-                        if chunk:out.write(chunk)
+                local_name=f.get("local_filename","")
+                if local_name:
+                    safe=Path(local_name).name
+                    if safe!=local_name or not safe.startswith("JOB-"):
+                        raise RuntimeError("Unsafe direct-file name in print job")
+                    source=self.jobs_dir/safe
+                    if not source.is_file():
+                        raise RuntimeError("Direct customer file is missing from C:\\PMT-PRINT\\Jobs; request customer re-upload")
+                    target=source
+                else:
+                    target=work/(f["id"]+ext)
+                    with self.request("GET",f"/agent/jobs/{jid}/files/{f['id']}") as resp,target.open("wb") as out:
+                        for chunk in resp.iter_content(1024*1024):
+                            if chunk:out.write(chunk)
                 if ext not in {".pdf",".txt"}:
                     exe=shutil.which("libreoffice") or shutil.which("soffice")
                     if not exe:raise RuntimeError("LibreOffice is required to convert "+ext)
-                    output=work/(target.stem+".pdf")
+                    output=work/(Path(download_name).stem+".pdf")
                     subprocess.run([exe,"-env:UserInstallation="+(work/"lo-profile").as_uri(),
                       "--headless","--convert-to","pdf","--outdir",str(work),str(target)],
-                      capture_output=True,timeout=90,check=True)
-                    if not output.is_file():raise RuntimeError("Conversion did not create a PDF")
+                      capture_output=True,timeout=180,check=True)
+                    if not output.is_file():raise RuntimeError("LibreOffice did not create a printable PDF")
                     target=output
                 printable.append(target)
             if not printable:raise RuntimeError("No printable files in order")
@@ -106,7 +115,7 @@ class Agent:
                         raise RuntimeError("Page-range dispatch is not enabled in this Windows adapter; set All pages")
                     opts=f"fit,{job.get('copies',1)}x,"+("duplexlong," if job.get("duplex") else "")+("color" if job.get("color") else "monochrome")
                     subprocess.run([exe,"-print-to",self.printer,"-print-settings",opts,"-silent",str(target)],
-                      capture_output=True,timeout=120,check=True)
+                      capture_output=True,timeout=180,check=True)
                 else:
                     cmd=["lp","-d",self.printer,"-n",str(job.get("copies",1)),
                       "-o","ColorModel="+("RGB" if job.get("color") else "Gray"),
@@ -114,7 +123,7 @@ class Agent:
                     if job.get("duplex"):cmd+=["-o","sides=two-sided-long-edge"]
                     if job.get("page_range"):cmd+=["-o","page-ranges="+str(job["page_range"])]
                     if job.get("pages_per_sheet",1)>1:cmd+=["-o","number-up="+str(job["pages_per_sheet"])]
-                    result=subprocess.run(cmd+[str(target)],capture_output=True,text=True,timeout=60,check=True)
+                    result=subprocess.run(cmd+[str(target)],capture_output=True,text=True,timeout=90,check=True)
                     value=result.stdout.strip()
                     spooler=value.split(" is ")[-1].split(" ")[0] if " is " in value else ""
                     if spooler:submitted_ids.append(spooler)
@@ -126,8 +135,8 @@ class Agent:
             joined="|".join(submitted_ids)
             with self.database() as c:
                 c.execute("UPDATE local_jobs SET state='Submitted',spooler_id=?,submitted=? WHERE job_id=?",(joined,now,jid))
-            self.report(jid,"submitted",joined,"All files submitted to the OS spooler; this does not by itself prove physical completion")
-            LOG.info("Order %s submitted to %s; awaiting spooler evidence or operator confirmation",jid,self.printer)
+            self.report(jid,"submitted",joined,"Files submitted to the OS spooler; direct originals remain in the Jobs folder until retention cleanup")
+            LOG.info("Order %s submitted to %s; awaiting spooler evidence or owner/staff completion confirmation",jid,self.printer)
         except subprocess.TimeoutExpired as exc:
             self.uncertain(jid,str(exc))
         except requests.RequestException as exc:
@@ -141,7 +150,6 @@ class Agent:
                 except requests.RequestException:LOG.exception("Could not report failed job")
                 LOG.exception("Job %s failed before any print request was submitted",jid)
         finally:
-            # Keep customer documents only for the duration of this dispatch attempt.
             shutil.rmtree(work,ignore_errors=True)
 
     def uncertain(self,jid,detail):
