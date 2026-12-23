@@ -175,7 +175,7 @@ def main():
     p=argparse.ArgumentParser(description="PMT-PRINT local shop print agent")
     p.add_argument("--config",default=str(Path.home()/".pmt-print"/"agent.json"))
     p.add_argument("--backend-url");p.add_argument("--pair-code");p.add_argument("--name",default=platform.node() or "PMT shop PC")
-    p.add_argument("--printer");p.add_argument("--data-dir",default=str(Path.home()/".pmt-print"))
+    p.add_argument("--printer");p.add_argument("--data-dir",default=str(Path("C:/PMT-PRINT") if os.name=="nt" else Path.home()/"PMT-PRINT"))
     p.add_argument("--list-printers",action="store_true")
     a=p.parse_args()
     if a.list_printers:
