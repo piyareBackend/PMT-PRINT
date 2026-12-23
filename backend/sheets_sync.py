@@ -50,6 +50,7 @@ def _records():
         sessions = [dict(r) for r in c.execute(
             "SELECT id,created FROM sessions ORDER BY created DESC LIMIT 10000")]
 
+    session_created = {item["id"]: item["created"] for item in sessions}
     customers = {}
     order_rows = []
     for item in orders:
@@ -57,14 +58,20 @@ def _records():
         name = str(config.get("customer_name", ""))[:100]
         phone = str(config.get("customer_phone", ""))[:24]
         sid = item["session"]
-        entry = customers.setdefault(sid, {
-            "session_id": sid, "first_seen": "", "customer_name": "",
-            "customer_phone": "", "order_count": 0, "last_order": ""
+        # A supplied mobile number groups repeat customers; anonymous visitors stay session-scoped.
+        customer_key = "phone:" + phone if phone else "session:" + sid
+        entry = customers.setdefault(customer_key, {
+            "customer_ref": customer_key, "session_ids": set(),
+            "first_seen": session_created.get(sid, item["created"]),
+            "customer_name": "", "customer_phone": phone,
+            "order_count": 0, "last_order": 0
         })
+        entry["session_ids"].add(sid)
+        entry["first_seen"] = min(entry["first_seen"], session_created.get(sid, item["created"]))
         entry["customer_name"] = name or entry["customer_name"]
         entry["customer_phone"] = phone or entry["customer_phone"]
         entry["order_count"] += 1
-        entry["last_order"] = max(entry["last_order"], time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(item["created"])))
+        entry["last_order"] = max(entry["last_order"], item["created"])
         price = json.loads(item["price"])
         order_rows.append([
             item["id"], item["created"], item["status"], sid, name, phone,
@@ -73,14 +80,10 @@ def _records():
             int(config.get("pages", 0)), int(config.get("copies", 1)),
             str(config.get("payment", ""))
         ])
-    session_created = {s["id"]: s["created"] for s in sessions}
-    for sid, entry in customers.items():
-        entry["first_seen"] = session_created.get(sid, 0)
-
     datasets = {
         "Orders": (["Order ID","Created Unix","Status","Session ID","Customer Name","Customer Phone","File IDs","Total (paise)","Pages","Copies","Payment Method"], order_rows),
-        "Customers": (["Session ID","First Seen Unix","Customer Name","Customer Phone","Order Count","Last Order"], [
-            [v["session_id"],v["first_seen"],v["customer_name"],v["customer_phone"],v["order_count"],v["last_order"]]
+        "Customers": (["Customer Ref","Session IDs","First Seen Unix","Customer Name","Customer Phone","Order Count","Last Order Unix"], [
+            [v["customer_ref"],", ".join(sorted(v["session_ids"])),v["first_seen"],v["customer_name"],v["customer_phone"],v["order_count"],v["last_order"]]
             for v in customers.values()
         ]),
         "Files": (["File ID","Session ID","File Name","Size (bytes)","Uploaded Unix"], [
