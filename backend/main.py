@@ -10,6 +10,7 @@ ROOT.mkdir(parents=True, exist_ok=True)
 FILES = ROOT / "uploads"
 FILES.mkdir(exist_ok=True)
 PRODUCTION = os.environ.get("PMT_ENV", "development").lower() == "production"
+SERVER_UPLOADS_ENABLED = os.environ.get("PMT_ALLOW_SERVER_UPLOADS", "0").lower() in {"1", "true", "yes"}
 app = FastAPI(title="PMT-PRINT API", version="1.1",
               docs_url=None if PRODUCTION else "/docs",
               redoc_url=None if PRODUCTION else "/redoc",
@@ -114,6 +115,8 @@ def update_settings(body:Config):
     return body
 @app.post(P+"/uploads")
 def upload(file:UploadFile=File(...), sid=Depends(customer)):
+    if not SERVER_UPLOADS_ENABLED:
+        raise HTTPException(410, "Server-side file storage is disabled. Use the direct shop-PC transfer.")
     safe_name=Path(file.filename or "document").name
     ext=Path(safe_name).suffix.lower()
     if ext not in ALLOWED: raise HTTPException(415,"Unsupported format")
