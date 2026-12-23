@@ -229,8 +229,8 @@ class Agent:
                 os.fsync(stream.fileno())
                 stream.close()
                 state["file"] = None
+                metadata = await asyncio.to_thread(validate_direct_document, state["part"], item["name"])
                 os.replace(state["part"], state["target"])
-                metadata = await asyncio.to_thread(validate_direct_document, state["target"], item["name"])
                 result = await asyncio.to_thread(
                     self.request, "POST", f"/agent/direct-transfers/{tid}/complete",
                     json={"local_filename": state["target"].name,
