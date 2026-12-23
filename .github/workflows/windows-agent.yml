@@ -11,7 +11,7 @@ on:
       - 'backend/**'
       - '.github/workflows/windows-agent.yml'
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -38,6 +38,7 @@ jobs:
         run: >
           python -m PyInstaller --onefile --windowed
           --paths ..
+          --hidden-import service
           --add-data "../web;web"
           --add-binary "cloudflared.exe;."
           --collect-all aiortc
@@ -50,8 +51,11 @@ jobs:
           --collect-all qrcode
           --collect-all PIL
           --name PMT-Print-Agent desktop_setup.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: PMT-PRINT-Windows-Desktop
-          path: backend/agent/dist/PMT-Print-Agent.exe
-          if-no-files-found: error
+      - name: Publish Windows desktop release
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = "desktop-${{ github.run_number }}"
+          gh release create $tag "backend/agent/dist/PMT-Print-Agent.exe" --target "${{ github.sha }}" --title "PMT-PRINT Windows Desktop ${{ github.run_number }}" --notes "Portable Windows shop host and print agent. See README and backend/DEPLOYMENT.md for setup, network limits and security guidance." --prerelease
