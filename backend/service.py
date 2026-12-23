@@ -52,6 +52,7 @@ def asset(name:str):
 def content(fid:str,sid=Depends(customer)):
     with db() as c: r=c.execute('SELECT path,name FROM files WHERE id=? AND session=?',(fid,sid)).fetchone()
     if not r: raise HTTPException(404)
+    if str(r['path']).startswith('direct://'): raise HTTPException(409,'This document is stored on the shop PC. Preview it on the upload device before leaving.')
     return FileResponse(r['path'],filename=r['name'],media_type='application/octet-stream')
 @app.get(P+'/owner/files',dependencies=[Depends(owner)])
 def files():
@@ -60,6 +61,7 @@ def files():
 def download(fid:str):
     with db() as c: r=c.execute('SELECT path,name FROM files WHERE id=?',(fid,)).fetchone()
     if not r: raise HTTPException(404)
+    if str(r['path']).startswith('direct://'): raise HTTPException(409,'This document is stored only on the paired shop PC.')
     return FileResponse(r['path'],filename=r['name'],media_type='application/octet-stream')
 @app.delete(P+'/owner/files/{fid}',dependencies=[Depends(owner)])
 def remove(fid:str):
@@ -72,6 +74,14 @@ def remove(fid:str):
         preview=c.execute('SELECT path FROM previews WHERE file_id=?',(fid,)).fetchone()
         if preview: Path(preview[0]).unlink(missing_ok=True)
         c.execute('DELETE FROM previews WHERE file_id=?',(fid,))
+        if str(r[0]).startswith('direct://'):
+            direct=c.execute('SELECT agent_id,local_filename FROM direct_transfers WHERE file_id=?',(fid,)).fetchone()
+            if not direct or not direct['local_filename']:
+                raise HTTPException(409,'Local document metadata is unavailable; inspect the shop PC before deleting.')
+            c.execute('INSERT INTO direct_deletions VALUES(?,?,?,?,?,?)',
+                      (uid(),fid,direct['agent_id'],direct['local_filename'],'Pending',time.time()))
+            c.execute("UPDATE direct_transfers SET status='Delete requested',updated=? WHERE file_id=?",(time.time(),fid))
+            return {'deleted':False,'delete_requested':True,'message':'The shop agent will remove the local document when online.'}
         c.execute('DELETE FROM files WHERE id=?',(fid,))
     Path(r[0]).unlink(missing_ok=True)
     return {'deleted':True}
@@ -183,6 +193,7 @@ import checkout
 # Register role-based staff and shop print-agent API routes.
 import staff
 import agent_api
+import direct_transfer
 
 
 @app.get(P+"/owner/qr/config",dependencies=[Depends(owner)])
@@ -202,6 +213,23 @@ def owner_qr(mode:str="public"):
     stream=io.BytesIO(); image.save(stream,format="PNG")
     return Response(stream.getvalue(),media_type="image/png",
                     headers={"Cache-Control":"no-store, private","Content-Disposition":'attachment; filename="pmt-print-'+mode+'.png"'})
+
+
+@app.post(P+"/owner/orders/{oid}/complete",dependencies=[Depends(owner)])
+def owner_complete_order(oid:str):
+    now=time.time()
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT status FROM orders WHERE id=?",(oid,)).fetchone()
+        if not row: raise HTTPException(404,"Order not found")
+        if row["status"] not in {"Printing","Needs operator review","Submitted","Queued"}:
+            raise HTTPException(409,"Order is not awaiting physical completion")
+        active=c.execute("SELECT 1 FROM jobs WHERE order_id=? AND status IN ('Queued','Claimed')",(oid,)).fetchone()
+        if active: raise HTTPException(409,"The print agent has not submitted this job yet")
+        c.execute("UPDATE orders SET status='Completed' WHERE id=?",(oid,))
+        c.execute("UPDATE jobs SET status='Completed' WHERE order_id=? AND status IN ('Submitted','Printing','Unknown')",(oid,))
+        c.execute("INSERT INTO history(order_id,status,created) VALUES(?,?,?)",(oid,"Completed",now))
+    return {"status":"Completed","note":"Physical completion is owner-confirmed; files remain until their configured retention expiry."}
 
 
 @app.get(P+"/orders/{oid}/receipt",response_class=HTMLResponse)
