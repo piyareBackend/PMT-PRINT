@@ -57,7 +57,8 @@ class DirectTransferWorkflowTest(unittest.TestCase):
         local_name = f"JOB-{transfer_id[:12]}__sample.txt"
         completed = c.post(f"/api/v1/agent/direct-transfers/{transfer_id}/complete",
             headers=agent, json={"local_filename": local_name,
-                "sha256": hashlib.sha256(b"hello").hexdigest(), "size": 5})
+                "sha256": hashlib.sha256(b"hello").hexdigest(), "size": 5,
+                "mime": "text/plain", "page_count": None})
         self.assertEqual(completed.status_code, 200)
         file_id = completed.json()["file_id"]
         self.assertEqual(c.get(f"/api/v1/uploads/{file_id}/content",
