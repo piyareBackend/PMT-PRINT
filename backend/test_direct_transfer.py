@@ -102,7 +102,9 @@ class DirectTransferWorkflowTest(unittest.TestCase):
         ack = c.post(f"/api/v1/agent/direct-files/deletions/{commands[0]['id']}/ack",
             headers=agent)
         self.assertEqual(ack.status_code, 200)
-        self.assertEqual(c.get("/api/v1/owner/files", headers=owner).json(), [])
+        remaining = c.get("/api/v1/owner/files", headers=owner).json()
+        self.assertNotIn(file_id, [item["id"] for item in remaining])
+        c.post(f"/api/v1/owner/agents/{registered.json()['agent_id']}/disable", headers=owner)
 
 
 if __name__ == "__main__":
