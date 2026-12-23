@@ -57,7 +57,7 @@ class LocalShopHost:
     def _start_api(self, owner_password: str):
         DATA.mkdir(parents=True, exist_ok=True)
         (DATA / "Jobs").mkdir(exist_ok=True)
-        os.environ["PMT_DATA"] = str(DATA / "database")
+        os.environ["PMT_DATA"] = str(DATA)
         os.environ["PMT_ALLOW_SERVER_UPLOADS"] = "0"
         os.environ["PMT_OWNER_PASSWORD"] = owner_password
         os.environ["PMT_PUBLIC_URL"] = ""
