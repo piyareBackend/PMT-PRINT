@@ -98,7 +98,7 @@ def gui():
     if os.name == "nt":
         try:
             import winreg
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\\Microsoft\\Windows\\CurrentVersion\\Run") as key:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
                 winreg.QueryValueEx(key, "PMT-Print-Agent")
                 auto_start.set(True)
         except (OSError, ImportError):
@@ -106,7 +106,7 @@ def gui():
 
         def save_auto_start():
             import winreg
-            key_path = r"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+            key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as key:
                 if auto_start.get():
                     winreg.SetValueEx(key, "PMT-Print-Agent", 0, winreg.REG_SZ, f'"{sys.executable}" --worker')
