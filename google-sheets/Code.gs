@@ -35,7 +35,7 @@ function doPost(e) {
       // Prevent formula injection from customer names, references and filenames.
       const safeRows = rows.map(function(row) {
         return row.map(function(value) {
-          if (typeof value === "string" && /^[\\s]*[=+@]/.test(value)) return "'" + value;
+          if (typeof value === "string" && /^\s*[=+@-]/.test(value)) return "'" + value;
           return value;
         });
       });
