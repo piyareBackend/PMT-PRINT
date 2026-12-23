@@ -24,9 +24,13 @@ The default Windows desktop executable starts the local API, creates a temporary
 - WebRTC uses Cloudflare STUN and direct ICE candidates. STUN helps peers discover addresses but does not relay data. Restrictive carrier NAT, CGNAT or firewalls may prevent a direct connection; this build has no TURN relay or cloud-storage fallback. A transfer then fails visibly instead of uploading the file elsewhere.
 - A direct transfer currently restarts from the beginning if its peer connection is lost.
 
+## Google Sheets records mirror
+
+The optional `google-sheets/Code.gs` Apps Script mirror can split Orders, Customers (optional name/phone), Files metadata, Payments, Udhar, Refunds, Expenses and Order History into spreadsheet tabs. It never sends document bytes or the `Jobs` directory. Follow `google-sheets/README.md`; the PC syncs changed records every five minutes and the owner can request a manual sync. This mirror is one-way: SQLite on the shop PC remains authoritative.
+
 ## Windows quick setup
 
-1. Download the `PMT-PRINT-Windows-Desktop` GitHub Actions artifact after the Windows build succeeds.
+1. After the PR is merged to `main`, download `PMT-Print-Agent.exe` from the latest **PMT-PRINT Windows Desktop** prerelease on the repository Releases page.
 2. Install the Windows printer driver and SumatraPDF. Install LibreOffice if the shop prints Office documents or images requiring conversion.
 3. Run `PMT-Print-Agent.exe`.
 4. Enter the owner password already used for this shop database, select the printer queue and press **Start shop system**.
