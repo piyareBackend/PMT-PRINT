@@ -8,7 +8,7 @@ The zero-cloud-file-storage deployment runs **one FastAPI process, one local SQL
 |---|---|
 | Customer documents | `C:\\PMT-PRINT\\Jobs\\JOB-<transfer-id>__<filename>` |
 | Incomplete direct upload | Same Jobs folder, temporary `.part` suffix |
-| SQLite database and order metadata | `C:\\PMT-PRINT\\database\\pmt.sqlite3` |
+| SQLite database and order metadata | `C:\\PMT-PRINT\\pmt.sqlite3` |
 | Agent ledger and logs | `C:\\PMT-PRINT\\agent.sqlite3`, `agent.log` |
 | Customer/owner website and API | FastAPI on shop PC, exposed via HTTPS Quick Tunnel |
 | File payload | WebRTC DataChannel directly between phone and shop PC |
@@ -84,7 +84,7 @@ The QR endpoint reads `PMT_PUBLIC_URL`, which the desktop host fills after the Q
 
 ## Backup and restore
 
-SQLite order metadata and the local Jobs directory must both be backed up. The Owner → Backups endpoint creates a database-only snapshot. For full offline backup, stop the kiosk and run:
+SQLite order metadata and the local Jobs directory must both be backed up. The Owner → Backups endpoint creates a database-only snapshot; use `restore.py` for a full backup that also includes the `Jobs` folder and agent ledger/config. For full offline backup, stop the kiosk and run:
 
 ```bash
 cd backend
