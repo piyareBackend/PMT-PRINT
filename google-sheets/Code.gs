@@ -32,7 +32,14 @@ function doPost(e) {
       if (rows.length > 10000) throw new Error("Too many rows in " + safeName);
       const sheet = spreadsheet.getSheetByName(safeName) || spreadsheet.insertSheet(safeName);
       sheet.clearContents();
-      const values = [headers].concat(rows);
+      // Prevent formula injection from customer names, references and filenames.
+      const safeRows = rows.map(function(row) {
+        return row.map(function(value) {
+          if (typeof value === "string" && /^[\\s]*[=+@]/.test(value)) return "'" + value;
+          return value;
+        });
+      });
+      const values = [headers].concat(safeRows);
       if (values.length) {
         sheet.getRange(1, 1, values.length, headers.length).setValues(values);
         sheet.setFrozenRows(1);
