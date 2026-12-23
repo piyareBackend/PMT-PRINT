@@ -12,7 +12,7 @@ The Windows desktop executable is the shop host and print agent manager. It star
 6. Open the owner dashboard on your phone at `<public-url>/owner`.
 
 The app creates:
-- `C:\\PMT-PRINT\\database\\pmt.sqlite3` — orders, settings, payments and metadata.
+- `C:\\PMT-PRINT\\pmt.sqlite3` — orders, settings, payments and metadata.
 - `C:\\PMT-PRINT\\Jobs\\` — all direct customer originals, each named `JOB-<transfer-id>__<filename>`.
 - `C:\\PMT-PRINT\\agent.json` — the private paired-agent token and selected printer.
 - `C:\\PMT-PRINT\\agent.sqlite3` — persistent print dispatch ledger.
