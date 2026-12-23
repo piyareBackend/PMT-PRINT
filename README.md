@@ -9,7 +9,7 @@ PMT-PRINT is the Piyare Mobile Telecom QR print kiosk. The Windows shop app runs
 - Customer: scan current QR → choose a file (up to 500 MiB) → transfer directly to shop PC → configure copies/pages/colour/paper → submit order.
 - Owner: mobile-friendly private dashboard → live order refresh → approve/reject → confirm payment → queue printing → confirm physical completion.
 - Print agent: paired locally by the desktop app → receives WebRTC files → stores originals only in `C:\\PMT-PRINT\\Jobs` → prints using the installed Windows printer driver.
-- Storage: SQLite metadata at `C:\\PMT-PRINT\\pmt.sqlite3`; documents under `C:\\PMT-PRINT\\Jobs`. The database, agent ledger/config, backups and QR sit under the same `C:\\PMT-PRINT` parent folder. No customer document is uploaded to Cloudflare, Google Drive or a cloud object store by the direct-transfer flow.
+- Storage: SQLite metadata, orders and payments at `C:\\PMT-PRINT\\pmt.sqlite3`; originals stay under `C:\\PMT-PRINT\\Jobs`. The database, agent ledger/config, backups and QR share the same `C:\\PMT-PRINT` parent folder. No customer document is uploaded to Cloudflare, Google Drive or a cloud object store by the direct-transfer flow.
 - Cleanup: owner deletion and retention expiry enqueue a local deletion command. The file is physically removed when the PC agent is online and acknowledges that command.
 
 ## Zero-hosting-cost operating mode
