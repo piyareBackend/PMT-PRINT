@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PMT-PRINT local print agent. Never retries an uncertain physical print."""
 from __future__ import annotations
-import argparse, json, logging, os, platform, shutil, sqlite3, subprocess, time
+import argparse, asyncio, hashlib, json, logging, os, platform, re, shutil, sqlite3, subprocess, tempfile, threading, time
 from pathlib import Path
 import requests
 
@@ -14,6 +14,8 @@ class Agent:
         self.poll = max(2, poll)
         self.data = Path(data_dir).expanduser().resolve()
         self.data.mkdir(parents=True, exist_ok=True)
+        self.jobs_dir = self.data / 'Jobs'
+        self.jobs_dir.mkdir(parents=True, exist_ok=True)
         self.http = requests.Session()
         self.http.headers.update({"Authorization": "Bearer " + token, "User-Agent": "PMT-PRINT-Agent/1.0"})
         with self.database() as c:
@@ -148,8 +150,161 @@ class Agent:
         except requests.RequestException:LOG.exception("Could not report uncertain outcome for %s",jid)
         LOG.error("Job %s has an uncertain/partial outcome. Automatic reprint is forbidden.",jid)
 
+    async def receive_direct(self, item):
+        """Receive one customer file over WebRTC; payload never passes through the API host."""
+        from aiortc import RTCPeerConnection, RTCConfiguration, RTCIceServer, RTCSessionDescription
+
+        tid = item["id"]
+        pc = RTCPeerConnection(RTCConfiguration(iceServers=[
+            RTCIceServer(urls=["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"])
+        ]))
+        loop = asyncio.get_running_loop()
+        channel_ready = loop.create_future()
+        stored = loop.create_future()
+        state = {"file": None, "part": None, "target": None, "received": 0,
+                 "expected": int(item["size"]), "hasher": hashlib.sha256(), "finished": False}
+
+        async def complete_file(channel):
+            try:
+                stream = state["file"]
+                if stream is None or state["received"] != state["expected"]:
+                    raise RuntimeError("Received byte count does not match the expected file size")
+                stream.flush()
+                os.fsync(stream.fileno())
+                stream.close()
+                state["file"] = None
+                os.replace(state["part"], state["target"])
+                result = await asyncio.to_thread(
+                    self.request, "POST", f"/agent/direct-transfers/{tid}/complete",
+                    json={"local_filename": state["target"].name,
+                          "sha256": state["hasher"].hexdigest(), "size": state["received"]})
+                channel.send(json.dumps({"type":"stored","file_id":result.json()["file_id"],
+                                         "name":state["target"].name,"sha256":state["hasher"].hexdigest()}))
+                state["finished"] = True
+                if not stored.done():
+                    stored.set_result(True)
+                LOG.info("Direct upload stored locally: %s (%s bytes)", state["target"].name, state["received"])
+            except Exception as exc:
+                LOG.exception("Direct upload %s failed during finalization", tid)
+                if not stored.done():
+                    stored.set_exception(exc)
+
+        @pc.on("datachannel")
+        def on_datachannel(channel):
+            if not channel_ready.done():
+                channel_ready.set_result(channel)
+
+            @channel.on("message")
+            def on_message(message):
+                if isinstance(message, str):
+                    try:
+                        packet = json.loads(message)
+                    except ValueError:
+                        return
+                    if packet.get("type") == "start":
+                        if state["file"] is not None or packet.get("transferId") != tid or int(packet.get("size", -1)) != state["expected"]:
+                            channel.close()
+                            return
+                        original = Path(item["name"]).name
+                        safe = re.sub(r"[^A-Za-z0-9._() -]+", "_", original).strip(" .")[:150] or "document"
+                        target = self.jobs_dir / f"JOB-{tid[:12]}__{safe}"
+                        part = target.with_name(target.name + ".part")
+                        if target.exists():
+                            channel.close()
+                            if not stored.done():
+                                stored.set_exception(RuntimeError("A file with this transfer ID already exists; refusing to overwrite it"))
+                            return
+                        part.unlink(missing_ok=True)
+                        state["target"], state["part"] = target, part
+                        state["file"] = part.open("xb")
+                    elif packet.get("type") == "finish":
+                        asyncio.create_task(complete_file(channel))
+                    return
+                if state["file"] is None or state["finished"]:
+                    channel.close()
+                    return
+                state["received"] += len(message)
+                if state["received"] > state["expected"]:
+                    if not stored.done():
+                        stored.set_exception(RuntimeError("Upload exceeded the declared file size"))
+                    channel.close()
+                    return
+                state["file"].write(message)
+                state["hasher"].update(message)
+
+        try:
+            after = 0
+            offer_set = False
+            deadline = time.monotonic() + 120
+            while not offer_set and time.monotonic() < deadline:
+                rows = await asyncio.to_thread(
+                    self.request, "GET", f"/agent/direct-transfers/{tid}/signals?after={after}")
+                for row in rows.json():
+                    after = max(after, int(row["id"]))
+                    message = row["message"]
+                    if message.get("type") == "offer":
+                        await pc.setRemoteDescription(RTCSessionDescription(sdp=message["sdp"], type="offer"))
+                        answer = await pc.createAnswer()
+                        await pc.setLocalDescription(answer)
+                        while pc.iceGatheringState != "complete":
+                            await asyncio.sleep(0.1)
+                        await asyncio.to_thread(
+                            self.request, "POST", f"/agent/direct-transfers/{tid}/signals",
+                            json={"type":"answer","sdp":pc.localDescription.sdp})
+                        offer_set = True
+                        break
+                if not offer_set:
+                    await asyncio.sleep(0.25)
+            if not offer_set:
+                raise TimeoutError("Customer did not establish a WebRTC connection in time")
+            channel = await asyncio.wait_for(channel_ready, timeout=120)
+            await asyncio.wait_for(stored, timeout=15*60)
+        except Exception as exc:
+            LOG.exception("Direct transfer %s failed", tid)
+            if state["file"] is not None:
+                try: state["file"].close()
+                except OSError: pass
+            if state["part"] is not None:
+                state["part"].unlink(missing_ok=True)
+            try:
+                await asyncio.to_thread(
+                    self.request, "POST", f"/agent/direct-transfers/{tid}/fail",
+                    json={"reason": str(exc)[:280]})
+            except Exception:
+                LOG.exception("Could not report direct-transfer failure %s", tid)
+        finally:
+            try:
+                await pc.close()
+            except Exception:
+                pass
+
+    async def direct_worker_loop(self):
+        """Keep direct-transfer signalling alive alongside the existing print queue."""
+        while True:
+            try:
+                commands = await asyncio.to_thread(self.request, "GET", "/agent/direct-files/deletions")
+                for command in commands.json():
+                    filename = Path(command["local_filename"]).name
+                    if filename != command["local_filename"] or not filename.startswith("JOB-"):
+                        LOG.error("Refusing unsafe local deletion command %s", command["id"])
+                        continue
+                    target = self.jobs_dir / filename
+                    target.unlink(missing_ok=True)
+                    await asyncio.to_thread(
+                        self.request, "POST",
+                        f"/agent/direct-files/deletions/{command['id']}/ack")
+                next_item = await asyncio.to_thread(self.request, "GET", "/agent/direct-transfers/next")
+                item = next_item.json().get("transfer")
+                if item:
+                    await self.receive_direct(item)
+            except Exception:
+                LOG.exception("Direct-transfer worker loop error")
+            await asyncio.sleep(0.75)
+
     def run(self):
-        LOG.info("Agent started: backend=%s printer=%s",self.base,self.printer)
+        LOG.info("Agent started: backend=%s printer=%s jobs=%s",self.base,self.printer,self.jobs_dir)
+        direct_thread = threading.Thread(target=lambda: asyncio.run(self.direct_worker_loop()), name="pmt-direct-transfer", daemon=True)
+        direct_thread.start()
         try:
             self.request("PUT","/agent/printers",json={"printers":discover()})
         except requests.RequestException:
@@ -173,7 +328,7 @@ def discover():
 
 def main():
     p=argparse.ArgumentParser(description="PMT-PRINT local shop print agent")
-    p.add_argument("--config",default=str(Path.home()/".pmt-print"/"agent.json"))
+    p.add_argument("--config",default=str(Path("C:/PMT-PRINT/agent.json") if os.name=="nt" else Path.home()/"PMT-PRINT"/"agent.json"))
     p.add_argument("--backend-url");p.add_argument("--pair-code");p.add_argument("--name",default=platform.node() or "PMT shop PC")
     p.add_argument("--printer");p.add_argument("--data-dir",default=str(Path("C:/PMT-PRINT") if os.name=="nt" else Path.home()/"PMT-PRINT"))
     p.add_argument("--list-printers",action="store_true")
