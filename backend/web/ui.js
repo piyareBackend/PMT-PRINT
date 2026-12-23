@@ -11,16 +11,94 @@ const btn=(id,t)=>'<button type="button" id="'+id+'">'+t+'</button>';
 const field=(id,label,type='text',v='')=>'<label>'+label+'<input id="'+id+'" type="'+type+'" value="'+esc(v)+'"></label>';
 document.querySelector('#theme').onclick=()=>document.body.classList.toggle('dark');
 function status(v){return '<span class="pill">'+esc(v)+'</span>'}
-async function upload(f){
- const key='transfer:'+f.name+':'+f.size+':'+f.lastModified;let tid=sessionStorage.getItem(key),off=0;
- if(tid){try{off=(await api('/transfers/'+tid)).offset}catch{tid=null}}
- if(!tid){tid=(await api('/transfers','POST',{name:f.name,size:f.size})).id;sessionStorage.setItem(key,tid)}
- const progress=$('progress');
- while(off<f.size){const r=await api('/transfers/'+tid+'?offset='+off,'PUT',f.slice(off,Math.min(off+1048576,f.size)),true);off=r.offset;if(progress)progress.value=100*off/f.size}
- const done=await api('/transfers/'+tid+'/finish','POST');sessionStorage.removeItem(key);
- const ext=f.name.split('.').pop().toLowerCase();
- if(['doc','docx','ppt','pptx','xls','xlsx','txt'].includes(ext)){await api('/uploads/'+done.id+'/convert','POST')}
- return done
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const localFileCache=new Map();
+async function waitForIce(pc){
+ if(pc.iceGatheringState==="complete")return;
+ await new Promise((resolve,reject)=>{
+  const timeout=setTimeout(()=>reject(Error("WebRTC ICE gathering timed out.")),45000);
+  pc.addEventListener("icegatheringstatechange",()=>{
+   if(pc.iceGatheringState==="complete"){clearTimeout(timeout);resolve()}
+  });
+ });
+}
+async function upload(file){
+ const max=500*1024*1024;
+ if(file.size<=0||file.size>max)throw Error("Each file must be between 1 byte and 500 MiB.");
+ const transfer=await api("/direct-transfers","POST",{name:file.name,size:file.size});
+ const id=transfer.id;
+ const pc=new RTCPeerConnection({iceServers:[
+  {urls:"stun:stun.cloudflare.com:3478"},
+  {urls:"stun:stun.l.google.com:19302"}
+ ]});
+ const channel=pc.createDataChannel("pmt-print-file",{ordered:true});
+ channel.binaryType="arraybuffer";
+ channel.bufferedAmountLowThreshold=256*1024;
+ try{
+  const openPromise=new Promise((resolve,reject)=>{
+   const timeout=setTimeout(()=>reject(Error("Shop agent did not open a direct connection. Check PMT-PRINT Agent.")),120000);
+   channel.addEventListener("open",()=>{clearTimeout(timeout);resolve()},{once:true});
+   channel.addEventListener("error",()=>{clearTimeout(timeout);reject(Error("Direct file channel failed."))},{once:true});
+   pc.addEventListener("connectionstatechange",()=>{
+    if(pc.connectionState==="failed"){clearTimeout(timeout);reject(Error("Direct connection failed. This network may require a TURN relay."))}
+   });
+  });
+  const offer=await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  await waitForIce(pc);
+  await api("/direct-transfers/"+id+"/signals","POST",{type:"offer",sdp:pc.localDescription.sdp});
+  let cursor=0,answered=false;
+  const deadline=Date.now()+120000;
+  while(!answered&&Date.now()<deadline){
+   const signals=await api("/direct-transfers/"+id+"/signals?after="+cursor);
+   for(const row of signals){
+    cursor=Math.max(cursor,row.id);
+    if(row.message.type==="answer"){
+     await pc.setRemoteDescription({type:"answer",sdp:row.message.sdp});
+     answered=true;break;
+    }
+    if(row.message.type==="error")throw Error(row.message.message||"Shop agent connection error");
+   }
+   if(!answered){
+    const state=await api("/direct-transfers/"+id);
+    if(state.status==="Failed")throw Error(state.error||"Shop PC could not receive the file");
+    await sleep(250);
+   }
+  }
+  if(!answered)throw Error("No answer from shop PC. Keep the agent online and retry.");
+  await openPromise;
+  const saved=new Promise((resolve,reject)=>{
+   const timeout=setTimeout(()=>reject(Error("Shop PC did not confirm that the file was saved.")),180000);
+   channel.addEventListener("message",e=>{
+    try{
+     const message=JSON.parse(e.data);
+     if(message.type==="stored"){clearTimeout(timeout);resolve(message)}
+     if(message.type==="error"){clearTimeout(timeout);reject(Error(message.message||"Shop agent rejected the file"))}
+    }catch{}
+   });
+   channel.addEventListener("close",()=>{clearTimeout(timeout);reject(Error("Direct connection closed before save confirmation."))},{once:true});
+  });
+  channel.send(JSON.stringify({type:"start",transferId:id,name:file.name,size:file.size}));
+  const chunkSize=64*1024;
+  for(let offset=0;offset<file.size;offset+=chunkSize){
+   while(channel.bufferedAmount>2*1024*1024){
+    await new Promise(resolve=>channel.addEventListener("bufferedamountlow",resolve,{once:true}));
+   }
+   const chunk=await file.slice(offset,Math.min(file.size,offset+chunkSize)).arrayBuffer();
+   channel.send(chunk);
+   const progress=document.getElementById("progress");
+   if(progress)progress.value=100*Math.min(file.size,offset+chunkSize)/file.size;
+   const label=document.getElementById("progress-label");
+   if(label)label.textContent="Direct transfer · "+progress.value.toFixed(1)+"%";
+  }
+  channel.send(JSON.stringify({type:"finish"}));
+  const receipt=await saved;
+  localFileCache.set(receipt.file_id,file);
+  return {id:receipt.file_id,name:file.name,size:file.size};
+ }finally{
+  try{channel.close()}catch{}
+  try{pc.close()}catch{}
+ }
 }
 function orderBody(){return {file_ids:files.filter(f=>selected.has(f.id)).map(f=>f.id),pages:Number(val('pages')),copies:Number(val('copies')),color:val('color')==='1',duplex:$('duplex').checked,payment:val('pay'),paper_size:val('paper'),pages_per_sheet:Number(val('pps')),special_paper:$('special').checked,coupon_code:val('coupon').trim(),page_range:val('range')}}
 async function customer(){
