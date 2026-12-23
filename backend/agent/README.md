@@ -1,6 +1,6 @@
 # PMT-PRINT Windows Shop Desktop
 
-The Windows desktop executable is the shop host and print agent manager. It starts the local FastAPI service, creates a Cloudflare Quick Tunnel HTTPS URL, pairs the agent to the local database, displays the customer QR, and runs the print worker.
+The Windows desktop executable is the shop host and print agent manager. After the PR is merged to `main`, download it from the repository Releases page (PMT-PRINT Windows Desktop prerelease). It starts the local FastAPI service, creates a Cloudflare Quick Tunnel HTTPS URL, pairs the agent to the local database, displays the customer QR, and runs the print worker.
 
 ## One-window setup
 
