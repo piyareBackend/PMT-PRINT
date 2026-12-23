@@ -1,56 +1,58 @@
-# PMT-PRINT Local Print Agent
+# PMT-PRINT Windows Shop Desktop
 
-The agent runs on the shop PC and sends jobs to operating-system print queues. USB, Wi-Fi, Ethernet and Bluetooth printers work only when their installed OS driver exposes a queue that Windows Print Spooler or Linux CUPS can use. The agent does not implement raw printer protocols.
+The Windows desktop executable is the shop host and print agent manager. It starts the local FastAPI service, creates a Cloudflare Quick Tunnel HTTPS URL, pairs the agent to the local database, displays the customer QR, and runs the print worker.
 
-## Requirements
+## One-window setup
 
-- Python 3.11+
-- Windows: printer driver and SumatraPDF on PATH.
-- Linux: printer driver, CUPS client tools (lp/lpstat), and LibreOffice for Office conversion.
-- A reachable HTTPS backend (or the shop LAN URL for local operation).
+1. Install the printer driver and SumatraPDF. Install LibreOffice if Office documents or images need conversion.
+2. Run `PMT-Print-Agent.exe`.
+3. Enter the shop owner password, select an installed printer and click **Start shop system**.
+4. Wait for the temporary public HTTPS URL and QR code.
+5. Save/print `C:\\PMT-PRINT\\shop-qr.png`. Scan it from mobile data to test customer access.
+6. Open the owner dashboard on your phone at `<public-url>/owner`.
 
-Install dependencies:
+The app creates:
+- `C:\\PMT-PRINT\\database\\pmt.sqlite3` — orders, settings, payments and metadata.
+- `C:\\PMT-PRINT\\Jobs\\` — all direct customer originals, each named `JOB-<transfer-id>__<filename>`.
+- `C:\\PMT-PRINT\\agent.json` — the private paired-agent token and selected printer.
+- `C:\\PMT-PRINT\\agent.sqlite3` — persistent print dispatch ledger.
+- `C:\\PMT-PRINT\\agent.log` — diagnostics.
+- `C:\\PMT-PRINT\\shop-qr.png` — current customer QR.
 
-    python -m pip install -r requirements.txt
+## Network and file transfer
 
-List detected OS queues:
+- Customer file size: up to 500 MiB per file.
+- WebRTC DataChannel carries the document directly between the customer browser and shop PC.
+- Cloudflare Quick Tunnel carries only HTTPS pages/API requests and WebRTC signalling, not the file bytes.
+- The shop PC and agent must be online before new orders can upload.
+- Direct peer connectivity is not guaranteed on every carrier/NAT/firewall. No cloud file-storage fallback or TURN relay is included; failed connections must be retried on another network or shop Wi-Fi.
+- A dropped WebRTC transfer restarts from the beginning. The browser displays transfer progress and does not mark the file received until the PC validates it and confirms its stored file ID/hash.
 
-    python pmt_print_agent.py --list-printers
+The Quick Tunnel URL can change on restart. Reprint the newly displayed QR. A stable QR requires a custom domain and a named tunnel.
 
-## Pairing
+## Manual developer mode
 
-1. Sign in to the owner dashboard.
-2. Open Agents and generate a one-time pairing code. It expires after 10 minutes.
-3. On the shop PC, from this directory run:
+Python 3.11+ and the backend dependencies are required:
 
-    python pmt_print_agent.py --backend-url https://YOUR-API-HOST --pair-code ONE_TIME_CODE --printer "PRINTER QUEUE NAME"
+```powershell
+cd backend
+pip install -r requirements-dev.txt
+pip install -r agent/requirements.txt
+python -m agent.desktop_setup
+```
 
-4. Run the agent:
+For direct development use, the API and agent must share the same local SQLite database. The UI customer upload path uses direct transfer; legacy HTTP file uploads are disabled by default in the desktop host.
 
-    python pmt_print_agent.py --printer "PRINTER QUEUE NAME"
+## Printer behavior
 
-The generated token is stored in the user's .pmt-print/agent.json file. Keep it private. Disable a lost or stolen agent from the owner dashboard.
+The agent uses installed Windows Print Spooler queues and SumatraPDF. USB, Wi-Fi, Ethernet or Bluetooth printers work when Windows exposes a queue with a valid driver. Office documents are converted locally using LibreOffice in a temporary directory.
 
-## Start automatically
+Some advanced Windows settings (N-up and arbitrary page range) are explicitly rejected until they can be reliably mapped to SumatraPDF options. The app never claims a Windows spooler submission proves the paper physically printed. Confirm physical completion after inspecting the printer output.
 
-### Linux systemd
+## Local file lifecycle
 
-Edit pmt-print-agent.service so User and WorkingDirectory match the shop account and this folder. Copy it to /etc/systemd/system/ and enable it:
-
-    sudo systemctl daemon-reload
-    sudo systemctl enable --now pmt-print-agent
-    sudo systemctl status pmt-print-agent
-
-### Windows Task Scheduler
-
-Create a task triggered at shop-PC startup or user logon. Run python.exe with the script path and printer argument. Use the same Windows account that owns the printer queues. Check the task's working directory and log file permissions.
-
-## Safety and limitations
-
-- Downloaded customer files are stored in a per-job temporary directory and removed after every dispatch attempt; only the local SQLite job-state ledger and diagnostic log remain. A persistent SQLite ledger records every received job ID. The same job ID is never dispatched twice by this agent.
-- Timeouts, partial submissions and ambiguous network failures become Unknown and are not automatically retried.
-- Linux CUPS completed-job history can confirm a job while that history is retained.
-- Windows currently reports spooler submission only. Staff must physically verify output before marking an order complete.
-- A completed CUPS state means the spooler reports completion; staff should still inspect paper output for jams, blank pages or quality failures.
-- Only PDF/TXT are sent directly. Office formats require LibreOffice on the agent computer. Corrupt or unsupported files fail visibly.
-- Test each paper size, duplex mode, colour mode and printer driver with non-customer documents before taking live orders.
+- Direct originals are written to a `.part` file inside `Jobs` and renamed only after byte count, document structure and SHA-256 checks.
+- Printing uses the file in the Jobs folder; conversion scratch files go to an OS temporary directory and are removed after the print attempt.
+- Files are removed only on the configured retention schedule or by an owner delete request.
+- Owner deletion and expiry are queued in the API. If the PC is offline, the file remains on disk until the agent returns and acknowledges deletion.
+- The SQLite agent ledger remains after document deletion to prevent duplicate dispatch.
