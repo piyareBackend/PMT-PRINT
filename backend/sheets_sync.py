@@ -89,12 +89,11 @@ def _records():
         "Payments": (["Payment ID","Order ID","Method","Amount (paise)","Status","Reference","Created Unix"], [
             [x["id"],x["order_id"],x["method"],x["amount_paise"],x["status"],x["reference"],x["created"]] for x in payments
         ]),
-        "Udhar": (["Entry Type","Entry ID","Order ID","Method / Note","Amount (paise)","Reference","Created Unix"], [
+        "Udhar": (["Entry Type","Entry ID","Order ID","Method / Note","Amount (paise)","Reference","Created Unix"],
             [["Credit",x["id"],x["order_id"],x["method"],x["amount_paise"],x["reference"],x["created"]]
              for x in payments if x["method"]=="Udhar"]
             + [["Repayment",x["id"],x["order_id"],"Repayment",x["amount_paise"],x["reference"],x["created"]]
-               for x in repayments]
-        ])[0],
+               for x in repayments]),
         "Refunds": (["Refund ID","Order ID","Payment ID","Amount (paise)","Reference","Status","Created Unix"], [
             [x["id"],x["order_id"],x["payment_id"],x["amount_paise"],x["reference"],x["status"],x["created"]] for x in refunds
         ]),
