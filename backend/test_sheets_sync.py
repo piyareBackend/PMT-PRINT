@@ -49,6 +49,8 @@ class SheetsMirrorTest(unittest.TestCase):
                              len(table["headers"]), len(table["headers"]), name)
             for row in table["rows"]:
                 self.assertEqual(len(row), len(table["headers"]), name)
+        customer_rows = data["Customers"]["rows"]
+        self.assertTrue(any("+919876543210" in row for row in customer_rows))
         serialized = str(data)
         self.assertNotIn("file_bytes", serialized)
         self.assertNotIn("direct://", serialized)
