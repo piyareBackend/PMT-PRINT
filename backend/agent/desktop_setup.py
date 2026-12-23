@@ -11,7 +11,7 @@ from tkinter import ttk, messagebox
 import requests
 from pmt_print_agent import Agent, discover, API
 
-DATA = Path.home() / ".pmt-print"
+DATA = Path("C:/PMT-PRINT") if os.name == "nt" else Path.home() / "PMT-PRINT"
 CONFIG = DATA / "agent.json"
 
 def worker():
