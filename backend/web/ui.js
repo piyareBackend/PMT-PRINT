@@ -2,6 +2,7 @@
 (()=>{
 const app=document.querySelector('#app'),err=document.querySelector('#error'),mode=document.body.dataset.mode;
 let token=sessionStorage.getItem(mode+'Token')||'',files=[],selected=new Set(),cfg={},current='Orders',quoteResult=null,activeOrder=null;
+let watchTimer=null,lastSeenOrder='',watchBusy=false;
 const $=id=>document.getElementById(id),val=id=>$(id)?.value??'';
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path,method='GET',body,raw=false){const h={};if(token)h.Authorization='Bearer '+token;if(body&&!raw)h['Content-Type']='application/json';const r=await fetch('/api/v1'+path,{method,headers:h,body:body?(raw?body:JSON.stringify(body)):undefined});const t=await r.text();let d={};try{d=t?JSON.parse(t):{}}catch{}if(!r.ok)throw Error(d.detail||t||('HTTP '+r.status));return d}
