@@ -9,7 +9,7 @@ PMT-PRINT is the Piyare Mobile Telecom QR print kiosk. The Windows shop app runs
 - Customer: scan current QR → choose a file (up to 500 MiB) → transfer directly to shop PC → configure copies/pages/colour/paper → submit order.
 - Owner: mobile-friendly private dashboard → live order refresh → approve/reject → confirm payment → queue printing → confirm physical completion.
 - Print agent: paired locally by the desktop app → receives WebRTC files → stores originals only in `C:\\PMT-PRINT\\Jobs` → prints using the installed Windows printer driver.
-- Storage: SQLite metadata under `C:\\PMT-PRINT\\database`; documents under one fixed `Jobs` folder. No customer document is uploaded to Cloudflare, Google Drive or a cloud object store by the direct-transfer flow.
+- Storage: SQLite metadata at `C:\\PMT-PRINT\\pmt.sqlite3`; documents under `C:\\PMT-PRINT\\Jobs`. The database, agent ledger/config, backups and QR sit under the same `C:\\PMT-PRINT` parent folder. No customer document is uploaded to Cloudflare, Google Drive or a cloud object store by the direct-transfer flow.
 - Cleanup: owner deletion and retention expiry enqueue a local deletion command. The file is physically removed when the PC agent is online and acknowledges that command.
 
 ## Zero-hosting-cost operating mode
@@ -24,7 +24,7 @@ See [google-sheets/README.md](google-sheets/README.md). The optional Apps Script
 
 ## Windows setup
 
-1. Download the **PMT-PRINT-Windows-Desktop** artifact from a successful GitHub Actions run.
+1. After the PR is merged to `main`, download the **PMT-PRINT Windows Desktop** executable from the repository Releases page. The Windows build is published as a release asset so it does not depend on the exhausted Actions artifact quota.
 2. Install the printer driver and SumatraPDF on the shop PC. Install LibreOffice if Office documents must be converted.
 3. Run `PMT-Print-Agent.exe`.
 4. Enter the owner password, choose the installed printer and select **Start shop system**.
