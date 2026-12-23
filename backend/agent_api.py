@@ -123,14 +123,16 @@ def next_job(agent=Depends(agent_user)):
         config = json.loads(order["config"])
         files = []
         for fid in config.get("file_ids", []):
-            f = c.execute("""SELECT f.id,f.name,f.size,p.path AS converted
+            f = c.execute("""SELECT f.id,f.name,f.size,p.path AS converted,d.local_filename
                 FROM files f LEFT JOIN previews p ON p.file_id=f.id
+                LEFT JOIN direct_transfers d ON d.file_id=f.id
                 WHERE f.id=? AND f.session=?""", (fid, order["session"])).fetchone()
             if not f:
                 c.execute("UPDATE jobs SET status='Needs review' WHERE id=?", (row["id"],))
                 return {"job": None}
             item = dict(f)
             item["print_name"] = Path(f["converted"]).name if f["converted"] else f["name"]
+            item["local_filename"] = f["local_filename"] or ""
             item.pop("converted", None)
             files.append(item)
         now = time.time()
@@ -163,6 +165,8 @@ def agent_file(jid: str, fid: str, agent=Depends(agent_user)):
           (fid, order["session"])).fetchone()
         if not file:
             raise HTTPException(410, "File unavailable or expired")
+        if str(file["path"]).startswith("direct://"):
+            raise HTTPException(409, "This document was transferred directly to the shop PC and is not downloadable from the server")
         path = file["converted"] or file["path"]
         if not Path(path).is_file():
             raise HTTPException(410, "File unavailable or expired")
