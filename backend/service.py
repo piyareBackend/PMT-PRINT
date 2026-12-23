@@ -194,6 +194,7 @@ import checkout
 import staff
 import agent_api
 import direct_transfer
+import sheets_sync
 
 
 @app.get(P+"/owner/qr/config",dependencies=[Depends(owner)])
