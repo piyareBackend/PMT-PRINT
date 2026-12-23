@@ -20,7 +20,7 @@ jobs:
         run: python -m compileall backend/agent
       - name: Build portable executable
         working-directory: backend/agent
-        run: python -m PyInstaller --onefile --windowed --name PMT-Print-Agent desktop_setup.py
+        run: python -m PyInstaller --onefile --windowed --collect-all aiortc --collect-all av --collect-all aioice --collect-all pylibsrtp --name PMT-Print-Agent desktop_setup.py
       - uses: actions/upload-artifact@v4
         with:
           name: PMT-Print-Agent-Windows
