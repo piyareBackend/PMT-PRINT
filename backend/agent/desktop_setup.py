@@ -107,7 +107,7 @@ def gui():
                 root.after(0, lambda: started(url))
             except Exception as exc:
                 runtime.stop()
-                root.after(0, lambda: failed(str(exc)))
+                root.after(0, lambda message=str(exc): failed(message))
 
         threading.Thread(target=run, name="pmt-start", daemon=True).start()
 
