@@ -19,7 +19,7 @@ from agent_api import agent_user
 from documents import ALLOWED
 
 MAX_DIRECT_BYTES = 500 * 1024 * 1024
-SIGNAL_TTL_SECONDS = 10 * 60
+SIGNAL_TTL_SECONDS = 3 * 60 * 60
 ONLINE_SECONDS = 35
 
 with db() as c:
@@ -142,7 +142,7 @@ def next_direct_transfer(agent=Depends(agent_user)):
         # Old negotiations are failed explicitly; never silently reuse an old upload.
         c.execute("""UPDATE direct_transfers SET status='Failed',error='Transfer timed out',updated=?
           WHERE status IN ('Waiting for agent','Negotiating') AND updated<?""",
-          (now, now-10*60))
+          (now, now-3*60*60))
         row = c.execute("""SELECT * FROM direct_transfers
           WHERE status='Waiting for agent' AND agent_id=? ORDER BY created LIMIT 1""",
           (agent["id"],)).fetchone()
