@@ -187,6 +187,8 @@ class Order(BaseModel):
     coupon_code: str=Field(default="",max_length=40)
     page_range: str=Field(default="",max_length=200)
     idempotency_key: str=Field(default="",max_length=100)
+    customer_name: str=Field(default="",max_length=100)
+    customer_phone: str=Field(default="",max_length=24,pattern=r"^$|^\+?[0-9][0-9 -]{6,19}$")
 def quote(c,b):
     from checkout import calculate
     return calculate(c,b)
