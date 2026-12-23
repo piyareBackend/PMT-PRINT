@@ -78,6 +78,8 @@ class DirectComplete(BaseModel):
     local_filename: str = Field(min_length=8, max_length=240)
     sha256: str = Field(pattern=r"^[a-fA-F0-9]{64}$")
     size: int = Field(gt=0, le=MAX_DIRECT_BYTES)
+    mime: str = Field(min_length=1, max_length=120)
+    page_count: int | None = Field(default=None, ge=1, le=2000)
 
 def _owned_transfer(c, tid: str, sid: str):
     row = c.execute("SELECT * FROM direct_transfers WHERE id=? AND session=?", (tid, sid)).fetchone()
@@ -193,11 +195,10 @@ def complete_direct_transfer(tid: str, body: DirectComplete, agent=Depends(agent
         if body.size != row["size"]:
             raise HTTPException(422, "Received file size does not match the upload")
         fid = uid()
-        mime = mimetypes.guess_type(row["name"])[0] or "application/octet-stream"
         c.execute("INSERT INTO files VALUES(?,?,?,?,?,?)",
                   (fid, row["session"], row["name"], "direct://" + tid, row["size"], now))
         c.execute("INSERT INTO document_metadata VALUES(?,?,?,?,?)",
-                  (fid, mime, None, body.sha256.lower(), 0))
+                  (fid, body.mime, body.page_count, body.sha256.lower(), 1))
         c.execute("""UPDATE direct_transfers SET status='Stored',file_id=?,local_filename=?,sha256=?,updated=?
           WHERE id=?""", (fid, body.local_filename, body.sha256.lower(), now, tid))
         c.execute("DELETE FROM direct_signals WHERE transfer_id=?", (tid,))
