@@ -58,10 +58,12 @@ class LocalShopHost:
         DATA.mkdir(parents=True, exist_ok=True)
         (DATA / "Jobs").mkdir(exist_ok=True)
         os.environ["PMT_DATA"] = str(DATA / "database")
+        os.environ["PMT_ALLOW_SERVER_UPLOADS"] = "0"
         os.environ["PMT_OWNER_PASSWORD"] = owner_password
         os.environ["PMT_PUBLIC_URL"] = ""
         os.environ["PMT_LAN_URL"] = ""
-        backend_root = Path(__file__).resolve().parents[1]
+        backend_root = (Path(sys._MEIPASS) if getattr(sys, "frozen", False)
+                        else Path(__file__).resolve().parents[1])
         sys.path.insert(0, str(backend_root))
         os.chdir(backend_root)
         import uvicorn
