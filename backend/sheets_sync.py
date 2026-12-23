@@ -46,7 +46,7 @@ def _records():
         expenses = [dict(r) for r in c.execute(
             "SELECT id,description,amount_paise,created FROM expenses ORDER BY created DESC LIMIT 10000")]
         history = [dict(r) for r in c.execute(
-            "SELECT order_id,status,created FROM history ORDER BY created DESC LIMIT 20000")]
+            "SELECT order_id,status,created FROM history ORDER BY created DESC LIMIT 10000")]
         sessions = [dict(r) for r in c.execute(
             "SELECT id,created FROM sessions ORDER BY created DESC LIMIT 10000")]
 
