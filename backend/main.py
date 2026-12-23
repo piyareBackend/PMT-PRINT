@@ -47,6 +47,13 @@ def migrate():
         INSERT OR IGNORE INTO migrations VALUES(1);
         """)
         c.execute("INSERT OR IGNORE INTO settings VALUES('config',?)",(json.dumps({"shop":"Shop PMT","bw":2,"color":10,"open":True,"retention_hours":24,"retention_minutes":None,"max_bytes":524288000}),))
+        # Upgrade only the untouched historical 20 MiB default. Preserve any owner-selected limit.
+        existing=c.execute("SELECT value FROM settings WHERE key='config'").fetchone()
+        if existing:
+            current=json.loads(existing["value"])
+            if current.get("max_bytes")==20971520:
+                current["max_bytes"]=524288000
+                c.execute("UPDATE settings SET value=? WHERE key='config'",(json.dumps(current),))
 migrate()
 def settings(c): return json.loads(c.execute("SELECT value FROM settings WHERE key='config'").fetchone()[0])
 def bearer(authorization):
