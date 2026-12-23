@@ -110,7 +110,8 @@ def _records():
     overview = [
         ["Metric","Value"],
         ["Orders",len(orders)],
-        ["Verified receipts (paise)",sum(x["amount_paise"] for x in payments if x["status"]=="verified" and x["method"]!="Udhar")],
+        ["Verified receipts net of refunds (paise)",sum(x["amount_paise"] for x in payments if x["status"]=="verified" and x["method"]!="Udhar")-sum(x["amount_paise"] for x in refunds if x["status"]=="recorded")],
+        ["Refunds recorded (paise)",sum(x["amount_paise"] for x in refunds if x["status"]=="recorded")],
         ["Udhar issued (paise)",sum(x["amount_paise"] for x in payments if x["status"]=="verified" and x["method"]=="Udhar")],
         ["Udhar repaid (paise)",sum(x["amount_paise"] for x in repayments)],
         ["Expenses (paise)",sum(x["amount_paise"] for x in expenses)],
@@ -128,7 +129,7 @@ def sync_now(force: bool = False):
     if parsed.scheme != "https" or parsed.hostname != "script.google.com" or not parsed.path.startswith("/macros/s/") or not parsed.path.endswith("/exec"):
         raise HTTPException(422, "Use the HTTPS Google Apps Script Web App /exec URL.")
     records = _records()
-    canonical = json.dumps(records, ensure_ascii=False, separators=(",",":"), sort_keys=True)
+    canonical = json.dumps({k:v for k,v in records.items() if k != "Overview"}, ensure_ascii=False, separators=(",",":"), sort_keys=True)
     fingerprint = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     if not force and fingerprint == _get("last_fingerprint"):
         return {"synced": False, "unchanged": True, "last_sync": _get("last_sync"), "spreadsheet_url": _get("spreadsheet_url")}
