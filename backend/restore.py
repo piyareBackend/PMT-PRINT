@@ -21,9 +21,13 @@ if a.action=='backup':
         finally: dst.close(); src.close()
         with zipfile.ZipFile(archive,'x',zipfile.ZIP_DEFLATED) as z:
             z.write(snap,'pmt.sqlite3')
-            for folder in ('uploads','chunks'):
+            for folder in ('uploads','chunks','Jobs'):
                 for f in (root/folder).rglob('*'):
                     if f.is_file() and not f.is_symlink(): z.write(f,f.relative_to(root))
+            # Preserve local dispatch history and the active agent pairing on this shop PC.
+            for filename in ('agent.sqlite3','agent.json'):
+                f=root/filename
+                if f.is_file() and not f.is_symlink(): z.write(f,filename)
 else:
     if not a.confirm: raise SystemExit('Stop kiosk and pass --confirm')
     root.parent.mkdir(parents=True,exist_ok=True)
@@ -33,7 +37,7 @@ else:
             total=0
             for item in z.infolist():
                 path=Path(item.filename)
-                if path.is_absolute() or '..' in path.parts or '\\' in item.filename or not path.parts or path.parts[0] not in ('pmt.sqlite3','uploads','chunks'): raise SystemExit('Invalid archive')
+                if path.is_absolute() or '..' in path.parts or '\\' in item.filename or not path.parts or path.parts[0] not in ('pmt.sqlite3','uploads','chunks','Jobs','agent.sqlite3','agent.json'): raise SystemExit('Invalid archive')
                 if (item.external_attr>>16)&0o170000==0o120000: raise SystemExit('Symlink rejected')
                 total+=item.file_size
                 if total>20*1024**3: raise SystemExit('Archive too large')
@@ -45,6 +49,7 @@ else:
             for table,col in [('files','path'),('previews','path')]:
                 if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
                     for rowid,old in db.execute(f'SELECT rowid,{col} FROM {table}').fetchall():
+                        if str(old).startswith('direct://'): continue
                         name=Path(old).name
                         db.execute(f'UPDATE {table} SET {col}=? WHERE rowid=?',(str(root/'uploads'/name),rowid))
             db.execute('DELETE FROM owner_tokens')

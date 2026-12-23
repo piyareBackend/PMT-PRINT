@@ -1,12 +1,60 @@
 #!/usr/bin/env python3
 """PMT-PRINT local print agent. Never retries an uncertain physical print."""
 from __future__ import annotations
-import argparse, json, logging, os, platform, shutil, sqlite3, subprocess, time
+import argparse, asyncio, hashlib, json, logging, os, platform, re, shutil, sqlite3, subprocess, tempfile, threading, time, zipfile
 from pathlib import Path
 import requests
 
 LOG = logging.getLogger("pmt-agent")
 API = "/api/v1"
+
+
+def validate_direct_document(path: Path, filename: str):
+    """Validate document signatures and basic structure on the shop PC."""
+    ext = Path(filename).suffix.lower()
+    allowed = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".doc", ".docx", ".pptx", ".xlsx", ".txt"}
+    if ext not in allowed or not path.is_file() or path.stat().st_size <= 0:
+        raise ValueError("Empty file or unsupported extension")
+    with path.open("rb") as stream:
+        head = stream.read(32)
+    mime, pages = "application/octet-stream", None
+    if ext == ".pdf":
+        if not head.startswith(b"%PDF-"):
+            raise ValueError("Invalid PDF signature")
+        from pypdf import PdfReader
+        reader = PdfReader(str(path), strict=True)
+        if reader.is_encrypted or not 1 <= len(reader.pages) <= 2000:
+            raise ValueError("Encrypted PDF or unsupported page count")
+        mime, pages = "application/pdf", len(reader.pages)
+    elif ext in {".png", ".jpg", ".jpeg", ".webp"}:
+        signatures = {".png": bytes.fromhex("89504e470d0a1a0a"),
+                      ".jpg": bytes.fromhex("ffd8ff"), ".jpeg": bytes.fromhex("ffd8ff")}
+        valid = (len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP") if ext == ".webp" else head.startswith(signatures[ext])
+        if not valid:
+            raise ValueError("Image signature does not match selected extension")
+        mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}[ext]
+        pages = 1
+    elif ext in {".docx", ".pptx", ".xlsx"}:
+        if not zipfile.is_zipfile(path):
+            raise ValueError("Office document is not a valid ZIP package")
+        expected = {".docx": "word/document.xml", ".pptx": "ppt/presentation.xml", ".xlsx": "xl/workbook.xml"}[ext]
+        with zipfile.ZipFile(path) as archive:
+            entries = archive.infolist()
+            if expected not in archive.namelist() or len(entries) > 20000:
+                raise ValueError("Office package structure does not match extension")
+            if sum(item.file_size for item in entries) > 200 * 1024 * 1024:
+                raise ValueError("Office package expands beyond safety limit")
+        mime = "application/vnd.openxmlformats-officedocument"
+    elif ext == ".doc":
+        if not head.startswith(bytes.fromhex("d0cf11e0a1b11ae1")):
+            raise ValueError("DOC signature does not match")
+        mime = "application/msword"
+    else:
+        with path.open("r", encoding="utf-8-sig") as stream:
+            if chr(0) in stream.read(65536):
+                raise ValueError("Text file contains binary data")
+        mime = "text/plain"
+    return {"mime": mime, "page_count": pages}
 
 class Agent:
     def __init__(self, base, token, printer, data_dir, poll=5):
@@ -14,6 +62,8 @@ class Agent:
         self.poll = max(2, poll)
         self.data = Path(data_dir).expanduser().resolve()
         self.data.mkdir(parents=True, exist_ok=True)
+        self.jobs_dir = self.data / 'Jobs'
+        self.jobs_dir.mkdir(parents=True, exist_ok=True)
         self.http = requests.Session()
         self.http.headers.update({"Authorization": "Bearer " + token, "User-Agent": "PMT-PRINT-Agent/1.0"})
         with self.database() as c:
@@ -69,9 +119,8 @@ class Agent:
             if c.execute("SELECT 1 FROM local_jobs WHERE job_id=?",(jid,)).fetchone():
                 LOG.error("Duplicate delivery %s refused by persistent local ledger",jid)
                 return
-            c.execute("INSERT INTO local_jobs(job_id,state) VALUES(?,'Downloading')",(jid,))
-        work=self.data/"jobs"/jid
-        work.mkdir(parents=True,exist_ok=True)
+            c.execute("INSERT INTO local_jobs(job_id,state) VALUES(?,'Preparing')",(jid,))
+        work=Path(tempfile.mkdtemp(prefix="pmt-print-"))
         submitted_ids=[]
         started=False
         try:
@@ -79,18 +128,28 @@ class Agent:
             for f in job["files"]:
                 download_name=f.get("print_name",f["name"])
                 ext=Path(download_name).suffix.lower()
-                target=work/(f["id"]+ext)
-                with self.request("GET",f"/agent/jobs/{jid}/files/{f['id']}") as resp,target.open("wb") as out:
-                    for chunk in resp.iter_content(1024*1024):
-                        if chunk:out.write(chunk)
+                local_name=f.get("local_filename","")
+                if local_name:
+                    safe=Path(local_name).name
+                    if safe!=local_name or not safe.startswith("JOB-"):
+                        raise RuntimeError("Unsafe direct-file name in print job")
+                    source=self.jobs_dir/safe
+                    if not source.is_file():
+                        raise RuntimeError("Direct customer file is missing from C:\\PMT-PRINT\\Jobs; request customer re-upload")
+                    target=source
+                else:
+                    target=work/(f["id"]+ext)
+                    with self.request("GET",f"/agent/jobs/{jid}/files/{f['id']}") as resp,target.open("wb") as out:
+                        for chunk in resp.iter_content(1024*1024):
+                            if chunk:out.write(chunk)
                 if ext not in {".pdf",".txt"}:
                     exe=shutil.which("libreoffice") or shutil.which("soffice")
                     if not exe:raise RuntimeError("LibreOffice is required to convert "+ext)
-                    output=work/(target.stem+".pdf")
+                    output=work/(Path(download_name).stem+".pdf")
                     subprocess.run([exe,"-env:UserInstallation="+(work/"lo-profile").as_uri(),
                       "--headless","--convert-to","pdf","--outdir",str(work),str(target)],
-                      capture_output=True,timeout=90,check=True)
-                    if not output.is_file():raise RuntimeError("Conversion did not create a PDF")
+                      capture_output=True,timeout=180,check=True)
+                    if not output.is_file():raise RuntimeError("LibreOffice did not create a printable PDF")
                     target=output
                 printable.append(target)
             if not printable:raise RuntimeError("No printable files in order")
@@ -104,7 +163,7 @@ class Agent:
                         raise RuntimeError("Page-range dispatch is not enabled in this Windows adapter; set All pages")
                     opts=f"fit,{job.get('copies',1)}x,"+("duplexlong," if job.get("duplex") else "")+("color" if job.get("color") else "monochrome")
                     subprocess.run([exe,"-print-to",self.printer,"-print-settings",opts,"-silent",str(target)],
-                      capture_output=True,timeout=120,check=True)
+                      capture_output=True,timeout=180,check=True)
                 else:
                     cmd=["lp","-d",self.printer,"-n",str(job.get("copies",1)),
                       "-o","ColorModel="+("RGB" if job.get("color") else "Gray"),
@@ -112,7 +171,7 @@ class Agent:
                     if job.get("duplex"):cmd+=["-o","sides=two-sided-long-edge"]
                     if job.get("page_range"):cmd+=["-o","page-ranges="+str(job["page_range"])]
                     if job.get("pages_per_sheet",1)>1:cmd+=["-o","number-up="+str(job["pages_per_sheet"])]
-                    result=subprocess.run(cmd+[str(target)],capture_output=True,text=True,timeout=60,check=True)
+                    result=subprocess.run(cmd+[str(target)],capture_output=True,text=True,timeout=90,check=True)
                     value=result.stdout.strip()
                     spooler=value.split(" is ")[-1].split(" ")[0] if " is " in value else ""
                     if spooler:submitted_ids.append(spooler)
@@ -124,8 +183,8 @@ class Agent:
             joined="|".join(submitted_ids)
             with self.database() as c:
                 c.execute("UPDATE local_jobs SET state='Submitted',spooler_id=?,submitted=? WHERE job_id=?",(joined,now,jid))
-            self.report(jid,"submitted",joined,"All files submitted to the OS spooler; this does not by itself prove physical completion")
-            LOG.info("Order %s submitted to %s; awaiting spooler evidence or operator confirmation",jid,self.printer)
+            self.report(jid,"submitted",joined,"Files submitted to the OS spooler; direct originals remain in the Jobs folder until retention cleanup")
+            LOG.info("Order %s submitted to %s; awaiting spooler evidence or owner/staff completion confirmation",jid,self.printer)
         except subprocess.TimeoutExpired as exc:
             self.uncertain(jid,str(exc))
         except requests.RequestException as exc:
@@ -139,7 +198,6 @@ class Agent:
                 except requests.RequestException:LOG.exception("Could not report failed job")
                 LOG.exception("Job %s failed before any print request was submitted",jid)
         finally:
-            # Keep customer documents only for the duration of this dispatch attempt.
             shutil.rmtree(work,ignore_errors=True)
 
     def uncertain(self,jid,detail):
@@ -148,8 +206,163 @@ class Agent:
         except requests.RequestException:LOG.exception("Could not report uncertain outcome for %s",jid)
         LOG.error("Job %s has an uncertain/partial outcome. Automatic reprint is forbidden.",jid)
 
+    async def receive_direct(self, item):
+        """Receive one customer file over WebRTC; payload never passes through the API host."""
+        from aiortc import RTCPeerConnection, RTCConfiguration, RTCIceServer, RTCSessionDescription
+
+        tid = item["id"]
+        pc = RTCPeerConnection(RTCConfiguration(iceServers=[
+            RTCIceServer(urls=["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"])
+        ]))
+        loop = asyncio.get_running_loop()
+        channel_ready = loop.create_future()
+        stored = loop.create_future()
+        state = {"file": None, "part": None, "target": None, "received": 0,
+                 "expected": int(item["size"]), "hasher": hashlib.sha256(), "finished": False}
+
+        async def complete_file(channel):
+            try:
+                stream = state["file"]
+                if stream is None or state["received"] != state["expected"]:
+                    raise RuntimeError("Received byte count does not match the expected file size")
+                stream.flush()
+                os.fsync(stream.fileno())
+                stream.close()
+                state["file"] = None
+                metadata = await asyncio.to_thread(validate_direct_document, state["part"], item["name"])
+                os.replace(state["part"], state["target"])
+                result = await asyncio.to_thread(
+                    self.request, "POST", f"/agent/direct-transfers/{tid}/complete",
+                    json={"local_filename": state["target"].name,
+                          "sha256": state["hasher"].hexdigest(), "size": state["received"],
+                          **metadata})
+                channel.send(json.dumps({"type":"stored","file_id":result.json()["file_id"],
+                                         "name":state["target"].name,"sha256":state["hasher"].hexdigest()}))
+                state["finished"] = True
+                if not stored.done():
+                    stored.set_result(True)
+                LOG.info("Direct upload stored locally: %s (%s bytes)", state["target"].name, state["received"])
+            except Exception as exc:
+                LOG.exception("Direct upload %s failed during finalization", tid)
+                if not stored.done():
+                    stored.set_exception(exc)
+
+        @pc.on("datachannel")
+        def on_datachannel(channel):
+            if not channel_ready.done():
+                channel_ready.set_result(channel)
+
+            @channel.on("message")
+            def on_message(message):
+                if isinstance(message, str):
+                    try:
+                        packet = json.loads(message)
+                    except ValueError:
+                        return
+                    if packet.get("type") == "start":
+                        if state["file"] is not None or packet.get("transferId") != tid or int(packet.get("size", -1)) != state["expected"]:
+                            channel.close()
+                            return
+                        original = Path(item["name"]).name
+                        safe = re.sub(r"[^A-Za-z0-9._() -]+", "_", original).strip(" .")[:150] or "document"
+                        target = self.jobs_dir / f"JOB-{tid[:12]}__{safe}"
+                        part = target.with_name(target.name + ".part")
+                        if target.exists():
+                            channel.close()
+                            if not stored.done():
+                                stored.set_exception(RuntimeError("A file with this transfer ID already exists; refusing to overwrite it"))
+                            return
+                        part.unlink(missing_ok=True)
+                        state["target"], state["part"] = target, part
+                        state["file"] = part.open("xb")
+                    elif packet.get("type") == "finish":
+                        asyncio.create_task(complete_file(channel))
+                    return
+                if state["file"] is None or state["finished"]:
+                    channel.close()
+                    return
+                state["received"] += len(message)
+                if state["received"] > state["expected"]:
+                    if not stored.done():
+                        stored.set_exception(RuntimeError("Upload exceeded the declared file size"))
+                    channel.close()
+                    return
+                state["file"].write(message)
+                state["hasher"].update(message)
+
+        try:
+            after = 0
+            offer_set = False
+            deadline = time.monotonic() + 120
+            while not offer_set and time.monotonic() < deadline:
+                rows = await asyncio.to_thread(
+                    self.request, "GET", f"/agent/direct-transfers/{tid}/signals?after={after}")
+                for row in rows.json():
+                    after = max(after, int(row["id"]))
+                    message = row["message"]
+                    if message.get("type") == "offer":
+                        await pc.setRemoteDescription(RTCSessionDescription(sdp=message["sdp"], type="offer"))
+                        answer = await pc.createAnswer()
+                        await pc.setLocalDescription(answer)
+                        while pc.iceGatheringState != "complete":
+                            await asyncio.sleep(0.1)
+                        await asyncio.to_thread(
+                            self.request, "POST", f"/agent/direct-transfers/{tid}/signals",
+                            json={"type":"answer","sdp":pc.localDescription.sdp})
+                        offer_set = True
+                        break
+                if not offer_set:
+                    await asyncio.sleep(0.25)
+            if not offer_set:
+                raise TimeoutError("Customer did not establish a WebRTC connection in time")
+            channel = await asyncio.wait_for(channel_ready, timeout=120)
+            await asyncio.wait_for(stored, timeout=15*60)
+        except Exception as exc:
+            LOG.exception("Direct transfer %s failed", tid)
+            if state["file"] is not None:
+                try: state["file"].close()
+                except OSError: pass
+            if state["part"] is not None:
+                state["part"].unlink(missing_ok=True)
+            try:
+                await asyncio.to_thread(
+                    self.request, "POST", f"/agent/direct-transfers/{tid}/fail",
+                    json={"reason": str(exc)[:280]})
+            except Exception:
+                LOG.exception("Could not report direct-transfer failure %s", tid)
+        finally:
+            try:
+                await pc.close()
+            except Exception:
+                pass
+
+    async def direct_worker_loop(self):
+        """Keep direct-transfer signalling alive alongside the existing print queue."""
+        while True:
+            try:
+                commands = await asyncio.to_thread(self.request, "GET", "/agent/direct-files/deletions")
+                for command in commands.json():
+                    filename = Path(command["local_filename"]).name
+                    if filename != command["local_filename"] or not filename.startswith("JOB-"):
+                        LOG.error("Refusing unsafe local deletion command %s", command["id"])
+                        continue
+                    target = self.jobs_dir / filename
+                    target.unlink(missing_ok=True)
+                    await asyncio.to_thread(
+                        self.request, "POST",
+                        f"/agent/direct-files/deletions/{command['id']}/ack")
+                next_item = await asyncio.to_thread(self.request, "GET", "/agent/direct-transfers/next")
+                item = next_item.json().get("transfer")
+                if item:
+                    await self.receive_direct(item)
+            except Exception:
+                LOG.exception("Direct-transfer worker loop error")
+            await asyncio.sleep(0.75)
+
     def run(self):
-        LOG.info("Agent started: backend=%s printer=%s",self.base,self.printer)
+        LOG.info("Agent started: backend=%s printer=%s jobs=%s",self.base,self.printer,self.jobs_dir)
+        direct_thread = threading.Thread(target=lambda: asyncio.run(self.direct_worker_loop()), name="pmt-direct-transfer", daemon=True)
+        direct_thread.start()
         try:
             self.request("PUT","/agent/printers",json={"printers":discover()})
         except requests.RequestException:
@@ -173,9 +386,9 @@ def discover():
 
 def main():
     p=argparse.ArgumentParser(description="PMT-PRINT local shop print agent")
-    p.add_argument("--config",default=str(Path.home()/".pmt-print"/"agent.json"))
+    p.add_argument("--config",default=str(Path("C:/PMT-PRINT/agent.json") if os.name=="nt" else Path.home()/"PMT-PRINT"/"agent.json"))
     p.add_argument("--backend-url");p.add_argument("--pair-code");p.add_argument("--name",default=platform.node() or "PMT shop PC")
-    p.add_argument("--printer");p.add_argument("--data-dir",default=str(Path.home()/".pmt-print"))
+    p.add_argument("--printer");p.add_argument("--data-dir",default=str(Path("C:/PMT-PRINT") if os.name=="nt" else Path.home()/"PMT-PRINT"))
     p.add_argument("--list-printers",action="store_true")
     a=p.parse_args()
     if a.list_printers:

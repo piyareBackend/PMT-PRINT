@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi import Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from main import app, db, customer, P, ROOT, FILES, uid, settings, HTTPException, Depends
+from main import app, db, customer, P, ROOT, FILES, uid, settings, HTTPException, Depends, SERVER_UPLOADS_ENABLED
 from documents import ALLOWED, InvalidDocument, inspect_document
 
 TMP=ROOT/"chunks"
@@ -25,6 +25,7 @@ class Start(BaseModel):
 
 @app.post(P+"/transfers")
 def start(body:Start,sid=Depends(customer)):
+    if not SERVER_UPLOADS_ENABLED: raise HTTPException(410,"Server-side uploads are disabled; use direct shop-PC transfer.")
     name=Path(body.name).name
     if Path(name).suffix.lower() not in ALLOWED:
         raise HTTPException(415,"Unsupported format")
@@ -37,6 +38,7 @@ def start(body:Start,sid=Depends(customer)):
 
 @app.get(P+"/transfers/{tid}")
 def progress(tid:str,sid=Depends(customer)):
+    if not SERVER_UPLOADS_ENABLED: raise HTTPException(410,"Server-side uploads are disabled; use direct shop-PC transfer.")
     with db() as c:
         row=c.execute("SELECT id,size,offset FROM chunks WHERE id=? AND session=?",(tid,sid)).fetchone()
     if not row: raise HTTPException(404,"Upload not found")
@@ -44,6 +46,7 @@ def progress(tid:str,sid=Depends(customer)):
 
 @app.put(P+"/transfers/{tid}")
 async def chunk(tid:str,request:Request,offset:int,sid=Depends(customer)):
+    if not SERVER_UPLOADS_ENABLED: raise HTTPException(410,"Server-side uploads are disabled; use direct shop-PC transfer.")
     data=bytearray()
     async for part in request.stream():
         data.extend(part)
@@ -67,6 +70,7 @@ async def chunk(tid:str,request:Request,offset:int,sid=Depends(customer)):
 
 @app.delete(P+"/transfers/{tid}")
 def cancel(tid:str,sid=Depends(customer)):
+    if not SERVER_UPLOADS_ENABLED: raise HTTPException(410,"Server-side uploads are disabled; use direct shop-PC transfer.")
     with db() as c:
         row=c.execute("SELECT id FROM chunks WHERE id=? AND session=?",(tid,sid)).fetchone()
         if not row: raise HTTPException(404,"Upload not found")
@@ -76,6 +80,7 @@ def cancel(tid:str,sid=Depends(customer)):
 
 @app.post(P+"/transfers/{tid}/finish")
 def finish(tid:str,sid=Depends(customer)):
+    if not SERVER_UPLOADS_ENABLED: raise HTTPException(410,"Server-side uploads are disabled; use direct shop-PC transfer.")
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
         row=c.execute("SELECT * FROM chunks WHERE id=? AND session=?",(tid,sid)).fetchone()
@@ -102,6 +107,7 @@ def finish(tid:str,sid=Depends(customer)):
 
 @app.post(P+"/uploads/{fid}/convert")
 def convert(fid:str,sid=Depends(customer)):
+    if not SERVER_UPLOADS_ENABLED: raise HTTPException(410,"Server-side uploads are disabled; use direct shop-PC transfer.")
     with db() as c:
         row=c.execute("""SELECT f.*,p.path AS converted FROM files f
             LEFT JOIN previews p ON p.file_id=f.id WHERE f.id=? AND f.session=?""",
@@ -150,6 +156,7 @@ def convert(fid:str,sid=Depends(customer)):
 
 @app.get(P+"/uploads/{fid}/preview")
 def preview(fid:str,sid=Depends(customer)):
+    if not SERVER_UPLOADS_ENABLED: raise HTTPException(410,"Server-side uploads are disabled; use direct shop-PC transfer.")
     with db() as c:
         row=c.execute("""SELECT f.path,f.name,p.path AS converted,m.mime
             FROM files f LEFT JOIN previews p ON p.file_id=f.id

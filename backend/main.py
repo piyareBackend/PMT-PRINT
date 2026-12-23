@@ -10,6 +10,7 @@ ROOT.mkdir(parents=True, exist_ok=True)
 FILES = ROOT / "uploads"
 FILES.mkdir(exist_ok=True)
 PRODUCTION = os.environ.get("PMT_ENV", "development").lower() == "production"
+SERVER_UPLOADS_ENABLED = os.environ.get("PMT_ALLOW_SERVER_UPLOADS", "0").lower() in {"1", "true", "yes"}
 app = FastAPI(title="PMT-PRINT API", version="1.1",
               docs_url=None if PRODUCTION else "/docs",
               redoc_url=None if PRODUCTION else "/redoc",
@@ -46,7 +47,14 @@ def migrate():
         CREATE TABLE IF NOT EXISTS order_idempotency(idempotency_key TEXT PRIMARY KEY,session_id TEXT NOT NULL,order_id TEXT NOT NULL);
         INSERT OR IGNORE INTO migrations VALUES(1);
         """)
-        c.execute("INSERT OR IGNORE INTO settings VALUES('config',?)",(json.dumps({"shop":"Shop PMT","bw":2,"color":10,"open":True,"retention_hours":24,"retention_minutes":None,"max_bytes":20971520}),))
+        c.execute("INSERT OR IGNORE INTO settings VALUES('config',?)",(json.dumps({"shop":"Shop PMT","bw":2,"color":10,"open":True,"retention_hours":24,"retention_minutes":None,"max_bytes":524288000}),))
+        # Upgrade only the untouched historical 20 MiB default. Preserve any owner-selected limit.
+        existing=c.execute("SELECT value FROM settings WHERE key='config'").fetchone()
+        if existing:
+            current=json.loads(existing["value"])
+            if current.get("max_bytes")==20971520:
+                current["max_bytes"]=524288000
+                c.execute("UPDATE settings SET value=? WHERE key='config'",(json.dumps(current),))
 migrate()
 def settings(c): return json.loads(c.execute("SELECT value FROM settings WHERE key='config'").fetchone()[0])
 def bearer(authorization):
@@ -100,13 +108,15 @@ class Config(BaseModel):
     open: bool=True
     retention_hours: int=Field(default=24,ge=1,le=8760)
     retention_minutes: int | None=Field(default=None,ge=15,le=525600)
-    max_bytes: int=Field(default=20971520,ge=1024,le=104857600)
+    max_bytes: int=Field(default=524288000,ge=1024,le=524288000)
 @app.put(P+"/settings",dependencies=[Depends(owner)])
 def update_settings(body:Config):
     with db() as c: c.execute("UPDATE settings SET value=? WHERE key='config'",(body.model_dump_json(),))
     return body
 @app.post(P+"/uploads")
 def upload(file:UploadFile=File(...), sid=Depends(customer)):
+    if not SERVER_UPLOADS_ENABLED:
+        raise HTTPException(410, "Server-side file storage is disabled. Use the direct shop-PC transfer.")
     safe_name=Path(file.filename or "document").name
     ext=Path(safe_name).suffix.lower()
     if ext not in ALLOWED: raise HTTPException(415,"Unsupported format")
@@ -177,6 +187,8 @@ class Order(BaseModel):
     coupon_code: str=Field(default="",max_length=40)
     page_range: str=Field(default="",max_length=200)
     idempotency_key: str=Field(default="",max_length=100)
+    customer_name: str=Field(default="",max_length=100)
+    customer_phone: str=Field(default="",max_length=24,pattern=r"^$|^\+?[0-9][0-9 -]{6,19}$")
 def quote(c,b):
     from checkout import calculate
     return calculate(c,b)
@@ -230,7 +242,24 @@ def my_order(oid:str,sid=Depends(customer)):
     return view(r)
 @app.get(P+"/owner/orders",dependencies=[Depends(owner)])
 def all_orders():
-    with db() as c: return [view(r) for r in c.execute("SELECT * FROM orders ORDER BY created DESC")]
+    with db() as c:
+        result=[]
+        for row in c.execute("SELECT * FROM orders ORDER BY created DESC LIMIT 500").fetchall():
+            order=view(row)
+            file_ids=order["config"].get("file_ids",[])
+            if file_ids:
+                marks=",".join("?" for _ in file_ids)
+                order["files"]=[dict(f) for f in c.execute(
+                    f"SELECT id,name,size,created FROM files WHERE id IN ({marks})",file_ids)]
+            else:
+                order["files"]=[]
+            order["payments_total_paise"]=max(0,
+                c.execute("SELECT COALESCE(SUM(amount_paise),0) FROM payments WHERE order_id=? AND status='verified'",(order["id"],)).fetchone()[0]
+                - c.execute("SELECT COALESCE(SUM(amount_paise),0) FROM refunds WHERE order_id=? AND status='recorded'",(order["id"],)).fetchone()[0]
+                ) if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='refunds'").fetchone() else c.execute(
+                    "SELECT COALESCE(SUM(amount_paise),0) FROM payments WHERE order_id=? AND status='verified'",(order["id"],)).fetchone()[0]
+            result.append(order)
+        return result
 class Transition(BaseModel):
     status:str
 @app.post(P+"/owner/orders/{oid}/status",dependencies=[Depends(owner)])

@@ -22,6 +22,18 @@ def cleanup():
             preview=c.execute('SELECT path FROM previews WHERE file_id=?',(f['id'],)).fetchone()
             if preview: Path(preview['path']).unlink(missing_ok=True)
             c.execute('DELETE FROM previews WHERE file_id=?',(f['id'],))
+            if str(f['path']).startswith('direct://'):
+                direct=c.execute('SELECT agent_id,local_filename FROM direct_transfers WHERE file_id=?',(f['id'],)).fetchone()
+                if direct and direct['local_filename']:
+                    pending=c.execute("SELECT 1 FROM direct_deletions WHERE file_id=? AND status='Pending'",(f['id'],)).fetchone()
+                    if not pending:
+                        import uuid
+                        c.execute('INSERT INTO direct_deletions VALUES(?,?,?,?,?,?)',
+                                  (uuid.uuid4().hex,f['id'],direct['agent_id'],direct['local_filename'],'Pending',time.time()))
+                    c.execute("UPDATE direct_transfers SET status='Delete requested',updated=? WHERE file_id=?",(time.time(),f['id']))
+                    continue
+                # Keep metadata for operator investigation if the paired-agent record is missing.
+                continue
             Path(f['path']).unlink(missing_ok=True)
             c.execute('DELETE FROM files WHERE id=?',(f['id'],))
             removed+=1
@@ -29,6 +41,8 @@ def cleanup():
         for chunk in stale_chunks:
             (ROOT/'chunks'/chunk['id']).unlink(missing_ok=True)
             c.execute('DELETE FROM chunks WHERE id=?',(chunk['id'],))
+        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='direct_signals'").fetchone():
+            c.execute('DELETE FROM direct_signals WHERE created<?',(time.time()-600,))
     return removed
 
 @app.post(P+'/owner/cleanup',dependencies=[Depends(owner)])

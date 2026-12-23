@@ -1,71 +1,78 @@
-# PMT-PRINT — QR Print Kiosk
+# PMT-PRINT — Local-first QR Print Kiosk
 
-PMT-PRINT is the Piyare Mobile Telecom self-service print workflow. It contains a FastAPI customer portal, private owner workspace, permission-based staff desk, SQLite store and a paired local print-agent protocol.
+PMT-PRINT is the Piyare Mobile Telecom QR print kiosk. The Windows shop app runs the FastAPI API, SQLite database, Cloudflare Quick Tunnel and local print agent on the shop PC. Customer documents are transferred over WebRTC DataChannel directly to that PC; the web/API host receives signalling and order metadata, not the document bytes.
 
-> **Deployment warning:** this repository is still a development release. Do not use it for live customer records or money until the deployment/security checklist and real printer acceptance tests in backend/DEPLOYMENT.md are complete.
+> **Development release:** the app and workflows are implemented in this branch but have not been tested against the shop's physical printer, live mobile networks, or a production Cloudflare account. Do not take customer payments until the acceptance checklist in `backend/DEPLOYMENT.md` is complete.
 
-## Run locally
+## Main system
+
+- Customer: scan current QR → choose a file (up to 500 MiB) → transfer directly to shop PC → configure copies/pages/colour/paper → submit order.
+- Owner: mobile-friendly private dashboard → live order refresh → approve/reject → confirm payment → queue printing → confirm physical completion.
+- Print agent: paired locally by the desktop app → receives WebRTC files → stores originals only in `C:\\PMT-PRINT\\Jobs` → prints using the installed Windows printer driver.
+- Storage: SQLite metadata, orders and payments at `C:\\PMT-PRINT\\pmt.sqlite3`; originals stay under `C:\\PMT-PRINT\\Jobs`. The database, agent ledger/config, backups and QR share the same `C:\\PMT-PRINT` parent folder. No customer document is uploaded to Cloudflare, Google Drive or a cloud object store by the direct-transfer flow.
+- Cleanup: owner deletion and retention expiry enqueue a local deletion command. The file is physically removed when the PC agent is online and acknowledges that command.
+
+## Zero-hosting-cost operating mode
+
+The Windows desktop app starts the FastAPI API locally and opens a Cloudflare Quick Tunnel for HTTPS customer and owner access. Quick Tunnels do not require a custom domain or payment card. The actual file content travels peer-to-peer using WebRTC; the tunnel carries pages, API requests and connection signalling only.
+
+**Trade-offs:** the PC and internet must remain on while accepting orders. A Quick Tunnel URL is temporary and can change after restart, so use the QR displayed by the app and regenerate/reprint it after a restart. STUN-assisted direct WebRTC does not connect through every restrictive NAT/firewall; this build does not relay file bytes through the cloud when direct connectivity fails. Ask the customer to retry on another network or the shop Wi-Fi.
+
+## Google Sheets business records
+
+See [google-sheets/README.md](google-sheets/README.md). The optional Apps Script mirror splits Orders, Customers, Files metadata, Payments, Udhar, Refunds, Expenses and Order History into separate tabs. Only business records and metadata are sent; the original customer documents remain in the local Jobs folder. Setup uses a Google account and Apps Script; no paid database or credit card is required. Sync runs every five minutes when configured and can also be triggered by the owner.
+
+## Windows setup
+
+1. After the PR is merged to `main`, download the **PMT-PRINT Windows Desktop** executable from the repository Releases page. The Windows build is published as a release asset so it does not depend on the exhausted Actions artifact quota.
+2. Install the printer driver and SumatraPDF on the shop PC. Install LibreOffice if Office documents must be converted.
+3. Run `PMT-Print-Agent.exe`.
+4. Enter the owner password, choose the installed printer and select **Start shop system**.
+5. Scan the QR displayed in the desktop app. Save/print `C:\\PMT-PRINT\\shop-qr.png` for customers.
+6. Open the owner dashboard from the app or on your phone at the displayed public URL.
+
+The shop app creates its local database and pairs the print agent automatically. The local API listens on loopback only; Cloudflare Tunnel provides the public HTTPS entry point. The Quick Tunnel URL changes when restarted.
+
+## Development run
 
 Python 3.11+:
 
-    cd backend
-    python -m venv .venv
-    # Windows: .venv\Scripts\activate
-    # Linux: source .venv/bin/activate
-    pip install -r requirements-dev.txt
+```powershell
+cd backend
+python -m venv .venv
+.venv\\Scripts\\activate
+pip install -r requirements-dev.txt
+pip install -r agent/requirements.txt
+$env:PMT_DATA="$PWD\\private-data"
+$env:PMT_OWNER_PASSWORD="replace-with-a-long-random-password"
+$env:PMT_ALLOW_SERVER_UPLOADS="0"
+python -m uvicorn service:app --host 127.0.0.1 --port 8000
+```
 
-Set a strong unique owner password and a private data directory outside the web root:
+This development command runs only the API. For direct customer transfers, start a paired agent with the desktop setup app and configure a public HTTPS tunnel/reverse proxy. Do not expose Uvicorn directly to the internet.
 
-    # Linux/macOS
-    export PMT_OWNER_PASSWORD='replace-with-a-long-random-password'
-    export PMT_DATA="$PWD/private-data"
-    python -m uvicorn service:app --host 127.0.0.1 --port 8000
+## Important limitations
 
-    # Windows PowerShell
-    $env:PMT_OWNER_PASSWORD='replace-with-a-long-random-password'
-    $env:PMT_DATA="$PWD\private-data"
-    python -m uvicorn service:app --host 127.0.0.1 --port 8000
+- **500 MiB is the configured per-file maximum**, not a speed guarantee. Transfer speed depends on both endpoints' internet uplink/downlink and the route between them.
+- Direct transfer requires the shop PC/agent to be online before the customer scans the QR. There is no cloud inbox for PC-offline uploads.
+- No TURN relay or cloud file-storage fallback is enabled. Some mobile carriers, CGNAT or firewalls may block direct peer connectivity.
+- The current direct transfer is not resumable after a lost peer connection; the customer must retry the upload.
+- The owner can approve from a phone using order/file metadata and optional customer contact details. A remote file preview is intentionally unavailable because the file is not stored in the cloud. The original customer browser can preview its own selected file while the page remains open.
+- Windows printing uses the installed queue and SumatraPDF. The agent refuses some unsupported Windows layouts (N-up/page ranges) rather than silently printing incorrect output. Physical print completion still needs owner/staff confirmation.
+- Cloudflare Quick Tunnel is a convenience zero-cost access path, not a production SLA. A permanent stable QR requires a named tunnel and a domain.
+- UPI/cash/udhar confirmation is manual. No payment gateway or automatic bank verification is included.
 
-Open:
-- Customer portal: http://127.0.0.1:8000/
-- Owner workspace: http://127.0.0.1:8000/owner
-- Staff desk: http://127.0.0.1:8000/staff
-- OpenAPI: http://127.0.0.1:8000/docs
-- Health: http://127.0.0.1:8000/healthz
+## Existing APIs and tests
 
-The old root-level HTML/JS preview is not the runtime application. Do not deploy the repository root as a static Cloudflare Pages site. The FastAPI app serves the connected UI and API from one origin.
+The old server-side chunk-upload API remains available only when `PMT_ALLOW_SERVER_UPLOADS=1` is deliberately set for legacy compatibility. It is disabled by default in the desktop kiosk mode. New UI uploads use `/api/v1/direct-transfers`.
 
-## Print agent
+Run backend tests:
 
-See backend/agent/README.md. The owner creates a one-time pairing code in Owner → Agents. The shop PC pairs the Python agent and selects a printer queue exposed by Windows Print Spooler or Linux CUPS. A spooler submission is not proof that paper physically printed. Windows currently requires staff to confirm physical completion; Linux CUPS completion is reported when retained CUPS history confirms it.
+```bash
+pip install -r backend/requirements-dev.txt
+python -m compileall -q backend
+node --check backend/web/ui.js
+python -m unittest discover -s backend -p 'test_*.py'
+```
 
-## Deployment and operating modes
-
-See backend/DEPLOYMENT.md and backend/OPERATIONS.md. SQLite requires persistent storage. Set PMT_PUBLIC_URL to the public customer portal URL. Set PMT_LAN_URL to a shop-PC URL reachable by customer phones connected to the shop Wi-Fi; the Owner → QR Code page can generate separate public and LAN QR codes.
-
-A public QR cannot work when the internet is down. Local LAN orders can continue only if the shop API/PC remains powered on, phones can reach it over the local network, and the local system has the required drivers and document-conversion software. There is no cloud↔local database replication or automatic conflict resolution yet.
-
-## Current implemented foundation
-
-- Customer bearer sessions without a customer account; private per-session file listing and order tracking.
-- Chunked upload and resume offsets; document magic/signature validation; PDF page count with pypdf; Office conversion through a local LibreOffice installation.
-- Server-side pricing snapshots with paper-size overrides, pages-per-sheet, duplex discount/surcharge, bulk threshold, special paper, service charge, minimum charge and coupons.
-- UPI URI/QR generation from configured VPA; cash/UPI/credit payment records are manually confirmed by owner or authorized staff.
-- Separate staff login with hashed passwords, expiring tokens, permission checks, staff activity events and idempotent payment submissions.
-- Owner-issued single-use print-agent pairing; authenticated job claiming; private file delivery; persistent local agent ledger; ambiguous outcomes become Unknown; explicit staff-confirmed reprint.
-- Staff physical-completion confirmation; customer receipt; configurable file expiry down to 15 minutes; API health check.
-- Owner controls for pricing/settings, staff accounts, paired agents and public/LAN QR generation.
-
-## Known gaps — not production ready
-
-- No PostgreSQL/SQLAlchemy/Alembic backend or cloud object-storage adapter; the current server persistence is SQLite on one persistent host.
-- No cloud↔local synchronization, conflict engine or offline replication. Local shop LAN mode is a separate operating mode, not cloud sync.
-- No external payment gateway or automatic bank reconciliation. UPI and cash are manually verified.
-- No complete printer capability discovery or per-printer routing/cost configuration. The agent uses an explicitly selected OS queue; connection types depend on installed drivers.
-- No Windows physical completion signal; staff confirmation is required. CUPS status depends on CUPS history retention and still does not inspect actual paper quality.
-- No full per-file/per-page UI editor, advanced finishing, printer-specific pricing, full tax/expense/profit reports, notification delivery or encrypted scheduled backup.
-- Office previews require LibreOffice on the backend host. Agent-side conversion is limited to formats LibreOffice can convert.
-- Text file page count is not deterministic and remains an explicit customer estimate unless converted to PDF. PDF page count is verified; page ranges are validated against known page counts.
-- Security, TLS/reverse-proxy deployment, rate limits, session lifecycle review, disaster recovery and real physical printer testing remain operator acceptance requirements.
-
-Do not claim a feature as physically tested unless the shop printer has completed the corresponding acceptance case.
+See `backend/DEPLOYMENT.md` and `backend/agent/README.md` before real-world use.
