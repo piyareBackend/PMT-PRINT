@@ -38,7 +38,7 @@ class DirectTransferWorkflowTest(unittest.TestCase):
             headers={"Authorization": "Bearer " + pairing.json()["pairing_code"]},
             json={"name": "Direct PC", "platform": "test", "printers": ["Virtual PDF"]})
         self.assertEqual(registered.status_code, 200)
-        c.addCleanup(lambda: c.post(f"/api/v1/owner/agents/{registered.json()['agent_id']}/disable", headers=owner))
+        self.addCleanup(lambda: c.post(f"/api/v1/owner/agents/{registered.json()['agent_id']}/disable", headers=owner))
         agent = {"Authorization": "Bearer " + registered.json()["token"]}
 
         started = c.post("/api/v1/direct-transfers", headers=customer,
