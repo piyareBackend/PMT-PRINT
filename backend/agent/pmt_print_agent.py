@@ -1,12 +1,60 @@
 #!/usr/bin/env python3
 """PMT-PRINT local print agent. Never retries an uncertain physical print."""
 from __future__ import annotations
-import argparse, asyncio, hashlib, json, logging, os, platform, re, shutil, sqlite3, subprocess, tempfile, threading, time
+import argparse, asyncio, hashlib, json, logging, os, platform, re, shutil, sqlite3, subprocess, tempfile, threading, time, zipfile
 from pathlib import Path
 import requests
 
 LOG = logging.getLogger("pmt-agent")
 API = "/api/v1"
+
+
+def validate_direct_document(path: Path, filename: str):
+    """Validate document signatures and basic structure on the shop PC."""
+    ext = Path(filename).suffix.lower()
+    allowed = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".doc", ".docx", ".pptx", ".xlsx", ".txt"}
+    if ext not in allowed or not path.is_file() or path.stat().st_size <= 0:
+        raise ValueError("Empty file or unsupported extension")
+    with path.open("rb") as stream:
+        head = stream.read(32)
+    mime, pages = "application/octet-stream", None
+    if ext == ".pdf":
+        if not head.startswith(b"%PDF-"):
+            raise ValueError("Invalid PDF signature")
+        from pypdf import PdfReader
+        reader = PdfReader(str(path), strict=True)
+        if reader.is_encrypted or not 1 <= len(reader.pages) <= 2000:
+            raise ValueError("Encrypted PDF or unsupported page count")
+        mime, pages = "application/pdf", len(reader.pages)
+    elif ext in {".png", ".jpg", ".jpeg", ".webp"}:
+        signatures = {".png": bytes.fromhex("89504e470d0a1a0a"),
+                      ".jpg": bytes.fromhex("ffd8ff"), ".jpeg": bytes.fromhex("ffd8ff")}
+        valid = (len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP") if ext == ".webp" else head.startswith(signatures[ext])
+        if not valid:
+            raise ValueError("Image signature does not match selected extension")
+        mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}[ext]
+        pages = 1
+    elif ext in {".docx", ".pptx", ".xlsx"}:
+        if not zipfile.is_zipfile(path):
+            raise ValueError("Office document is not a valid ZIP package")
+        expected = {".docx": "word/document.xml", ".pptx": "ppt/presentation.xml", ".xlsx": "xl/workbook.xml"}[ext]
+        with zipfile.ZipFile(path) as archive:
+            entries = archive.infolist()
+            if expected not in archive.namelist() or len(entries) > 20000:
+                raise ValueError("Office package structure does not match extension")
+            if sum(item.file_size for item in entries) > 200 * 1024 * 1024:
+                raise ValueError("Office package expands beyond safety limit")
+        mime = "application/vnd.openxmlformats-officedocument"
+    elif ext == ".doc":
+        if not head.startswith(bytes.fromhex("d0cf11e0a1b11ae1")):
+            raise ValueError("DOC signature does not match")
+        mime = "application/msword"
+    else:
+        with path.open("r", encoding="utf-8-sig") as stream:
+            if chr(0) in stream.read(65536):
+                raise ValueError("Text file contains binary data")
+        mime = "text/plain"
+    return {"mime": mime, "page_count": pages}
 
 class Agent:
     def __init__(self, base, token, printer, data_dir, poll=5):
@@ -182,10 +230,12 @@ class Agent:
                 stream.close()
                 state["file"] = None
                 os.replace(state["part"], state["target"])
+                metadata = await asyncio.to_thread(validate_direct_document, state["target"], item["name"])
                 result = await asyncio.to_thread(
                     self.request, "POST", f"/agent/direct-transfers/{tid}/complete",
                     json={"local_filename": state["target"].name,
-                          "sha256": state["hasher"].hexdigest(), "size": state["received"]})
+                          "sha256": state["hasher"].hexdigest(), "size": state["received"],
+                          **metadata})
                 channel.send(json.dumps({"type":"stored","file_id":result.json()["file_id"],
                                          "name":state["target"].name,"sha256":state["hasher"].hexdigest()}))
                 state["finished"] = True
