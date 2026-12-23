@@ -46,7 +46,7 @@ def migrate():
         CREATE TABLE IF NOT EXISTS order_idempotency(idempotency_key TEXT PRIMARY KEY,session_id TEXT NOT NULL,order_id TEXT NOT NULL);
         INSERT OR IGNORE INTO migrations VALUES(1);
         """)
-        c.execute("INSERT OR IGNORE INTO settings VALUES('config',?)",(json.dumps({"shop":"Shop PMT","bw":2,"color":10,"open":True,"retention_hours":24,"retention_minutes":None,"max_bytes":20971520}),))
+        c.execute("INSERT OR IGNORE INTO settings VALUES('config',?)",(json.dumps({"shop":"Shop PMT","bw":2,"color":10,"open":True,"retention_hours":24,"retention_minutes":None,"max_bytes":524288000}),))
 migrate()
 def settings(c): return json.loads(c.execute("SELECT value FROM settings WHERE key='config'").fetchone()[0])
 def bearer(authorization):
@@ -100,7 +100,7 @@ class Config(BaseModel):
     open: bool=True
     retention_hours: int=Field(default=24,ge=1,le=8760)
     retention_minutes: int | None=Field(default=None,ge=15,le=525600)
-    max_bytes: int=Field(default=20971520,ge=1024,le=104857600)
+    max_bytes: int=Field(default=524288000,ge=1024,le=524288000)
 @app.put(P+"/settings",dependencies=[Depends(owner)])
 def update_settings(body:Config):
     with db() as c: c.execute("UPDATE settings SET value=? WHERE key='config'",(body.model_dump_json(),))
