@@ -10,6 +10,7 @@ class WorkflowTest(unittest.TestCase):
         cls.tmp=tempfile.TemporaryDirectory()
         os.environ["PMT_DATA"]=cls.tmp.name
         os.environ["PMT_OWNER_PASSWORD"]="test-only-password"
+        os.environ["PMT_ALLOW_SERVER_UPLOADS"]="1"
         from service import app
         from fastapi.testclient import TestClient
         cls.client=TestClient(app)
