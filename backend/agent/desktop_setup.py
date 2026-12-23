@@ -94,7 +94,32 @@ def gui():
     for label, fn in [("Pair", pair), ("Start", start), ("Stop", stop)]:
         ttk.Button(row, text=label, command=fn).pack(side="left", padx=4)
     ttk.Label(frame, textvariable=status, wraplength=490).pack(anchor="w")
-    ttk.Label(frame, text="Windows requires SumatraPDF and the printer driver. Keep this window open while printing.", wraplength=490).pack(anchor="w", pady=8)
+    auto_start = tk.BooleanVar(value=False)
+    if os.name == "nt":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\\Microsoft\\Windows\\CurrentVersion\\Run") as key:
+                winreg.QueryValueEx(key, "PMT-Print-Agent")
+                auto_start.set(True)
+        except (OSError, ImportError):
+            pass
+
+        def save_auto_start():
+            import winreg
+            key_path = r"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as key:
+                if auto_start.get():
+                    winreg.SetValueEx(key, "PMT-Print-Agent", 0, winreg.REG_SZ, f'"{sys.executable}" --worker')
+                else:
+                    try:
+                        winreg.DeleteValue(key, "PMT-Print-Agent")
+                    except FileNotFoundError:
+                        pass
+            messagebox.showinfo("Startup", "Automatic startup setting saved.")
+
+        ttk.Checkbutton(frame, text="Start automatically when I sign in", variable=auto_start).pack(anchor="w", pady=6)
+        ttk.Button(frame, text="Save startup setting", command=save_auto_start).pack(anchor="w")
+    ttk.Label(frame, text="Customer documents are kept in the single C:\\PMT-PRINT\\Jobs folder. Windows needs SumatraPDF and an installed printer driver.", wraplength=490).pack(anchor="w", pady=8)
     def close():
         if proc and proc.poll() is None:
             if not messagebox.askyesno("Exit", "Stop the agent? Inspect any in-flight print before restarting."): return
