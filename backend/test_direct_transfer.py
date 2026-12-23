@@ -21,6 +21,11 @@ class DirectTransferWorkflowTest(unittest.TestCase):
 
     def test_signalling_local_completion_print_and_remote_delete(self):
         c = self.c
+        from main import db
+        # These tests share one imported app/database; isolate older queued jobs.
+        with db() as connection:
+            connection.execute("UPDATE jobs SET status='Cancelled' WHERE status='Queued'")
+            connection.execute("UPDATE print_agents SET enabled=0")
         customer_token = c.post("/api/v1/customer/session").json()["token"]
         customer = {"Authorization": "Bearer " + customer_token}
         owner_token = c.post("/api/v1/owner/login",
@@ -33,6 +38,7 @@ class DirectTransferWorkflowTest(unittest.TestCase):
             headers={"Authorization": "Bearer " + pairing.json()["pairing_code"]},
             json={"name": "Direct PC", "platform": "test", "printers": ["Virtual PDF"]})
         self.assertEqual(registered.status_code, 200)
+        c.addCleanup(lambda: c.post(f"/api/v1/owner/agents/{registered.json()['agent_id']}/disable", headers=owner))
         agent = {"Authorization": "Bearer " + registered.json()["token"]}
 
         started = c.post("/api/v1/direct-transfers", headers=customer,
