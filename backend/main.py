@@ -237,7 +237,24 @@ def my_order(oid:str,sid=Depends(customer)):
     return view(r)
 @app.get(P+"/owner/orders",dependencies=[Depends(owner)])
 def all_orders():
-    with db() as c: return [view(r) for r in c.execute("SELECT * FROM orders ORDER BY created DESC")]
+    with db() as c:
+        result=[]
+        for row in c.execute("SELECT * FROM orders ORDER BY created DESC LIMIT 500").fetchall():
+            order=view(row)
+            file_ids=order["config"].get("file_ids",[])
+            if file_ids:
+                marks=",".join("?" for _ in file_ids)
+                order["files"]=[dict(f) for f in c.execute(
+                    f"SELECT id,name,size,created FROM files WHERE id IN ({marks})",file_ids)]
+            else:
+                order["files"]=[]
+            order["payments_total_paise"]=max(0,
+                c.execute("SELECT COALESCE(SUM(amount_paise),0) FROM payments WHERE order_id=? AND status='verified'",(order["id"],)).fetchone()[0]
+                - c.execute("SELECT COALESCE(SUM(amount_paise),0) FROM refunds WHERE order_id=? AND status='recorded'",(order["id"],)).fetchone()[0]
+                ) if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='refunds'").fetchone() else c.execute(
+                    "SELECT COALESCE(SUM(amount_paise),0) FROM payments WHERE order_id=? AND status='verified'",(order["id"],)).fetchone()[0]
+            result.append(order)
+        return result
 class Transition(BaseModel):
     status:str
 @app.post(P+"/owner/orders/{oid}/status",dependencies=[Depends(owner)])
