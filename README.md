@@ -18,6 +18,10 @@ The Windows desktop app starts the FastAPI API locally and opens a Cloudflare Qu
 
 **Trade-offs:** the PC and internet must remain on while accepting orders. A Quick Tunnel URL is temporary and can change after restart, so use the QR displayed by the app and regenerate/reprint it after a restart. STUN-assisted direct WebRTC does not connect through every restrictive NAT/firewall; this build does not relay file bytes through the cloud when direct connectivity fails. Ask the customer to retry on another network or the shop Wi-Fi.
 
+## Google Sheets business records
+
+See [google-sheets/README.md](google-sheets/README.md). The optional Apps Script mirror splits Orders, Customers, Files metadata, Payments, Udhar, Refunds, Expenses and Order History into separate tabs. Only business records and metadata are sent; the original customer documents remain in the local Jobs folder. Setup uses a Google account and Apps Script; no paid database or credit card is required. Sync runs every five minutes when configured and can also be triggered by the owner.
+
 ## Windows setup
 
 1. Download the **PMT-PRINT-Windows-Desktop** artifact from a successful GitHub Actions run.
@@ -53,7 +57,7 @@ This development command runs only the API. For direct customer transfers, start
 - Direct transfer requires the shop PC/agent to be online before the customer scans the QR. There is no cloud inbox for PC-offline uploads.
 - No TURN relay or cloud file-storage fallback is enabled. Some mobile carriers, CGNAT or firewalls may block direct peer connectivity.
 - The current direct transfer is not resumable after a lost peer connection; the customer must retry the upload.
-- The owner can approve from a phone using order/file metadata. A remote file preview is intentionally unavailable because the file is not stored in the cloud. The original customer browser can preview its own selected file while the page remains open.
+- The owner can approve from a phone using order/file metadata and optional customer contact details. A remote file preview is intentionally unavailable because the file is not stored in the cloud. The original customer browser can preview its own selected file while the page remains open.
 - Windows printing uses the installed queue and SumatraPDF. The agent refuses some unsupported Windows layouts (N-up/page ranges) rather than silently printing incorrect output. Physical print completion still needs owner/staff confirmation.
 - Cloudflare Quick Tunnel is a convenience zero-cost access path, not a production SLA. A permanent stable QR requires a named tunnel and a domain.
 - UPI/cash/udhar confirmation is manual. No payment gateway or automatic bank verification is included.
