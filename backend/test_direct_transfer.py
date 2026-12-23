@@ -71,7 +71,8 @@ class DirectTransferWorkflowTest(unittest.TestCase):
             headers=customer).status_code, 409)
 
         order = c.post("/api/v1/orders", headers=customer,
-            json={"file_ids": [file_id], "pages": 1, "copies": 1})
+            json={"file_ids": [file_id], "pages": 1, "copies": 1,
+                  "customer_name": "Test Customer", "customer_phone": "+919876543210"})
         self.assertEqual(order.status_code, 200)
         order_id = order.json()["id"]
         approved = c.post(f"/api/v1/owner/orders/{order_id}/status",
